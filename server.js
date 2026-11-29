@@ -23,6 +23,7 @@ const idOk = /^[A-Za-z0-9_-]{1,64}$/;
 const dateOk = /^\d{4}-\d{2}-\d{2}$/;
 const today = () => new Date(Date.now() + TZ_OFFSET * 36e5).toISOString().slice(0, 10);
 const SABUK_IDS = SABUK.map(s => s.id);
+const MURID_STATUS_VALID = new Set(['aktif', 'cuti', 'nonaktif']);
 
 /* ---------- auth ---------- */
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
@@ -81,10 +82,16 @@ const kvGet = k => { const r = get('SELECT v FROM kv WHERE k=?', k); try { retur
 const kvSet = (k, v) => run('INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, JSON.stringify(v));
 const kvDel = k => run('DELETE FROM kv WHERE k=?', k);
 
+/* ---------- migrasi kolom tambahan ---------- */
 try { db.exec('ALTER TABLE staff ADD COLUMN pass_hash TEXT'); } catch {}
 try { db.exec("ALTER TABLE staff ADD COLUMN telp TEXT NOT NULL DEFAULT ''"); } catch {}
 try { db.exec("ALTER TABLE staff ADD COLUMN foto TEXT NOT NULL DEFAULT ''"); } catch {}
 try { db.exec("ALTER TABLE sesi ADD COLUMN jam TEXT NOT NULL DEFAULT ''"); } catch {}
+try { db.exec("ALTER TABLE sesi ADD COLUMN jenis TEXT NOT NULL DEFAULT 'Latihan Rutin'"); } catch {}
+try { db.exec("ALTER TABLE murid ADD COLUMN tgl_lahir TEXT NOT NULL DEFAULT ''"); } catch {}
+try { db.exec("ALTER TABLE murid ADD COLUMN kontak_darurat TEXT NOT NULL DEFAULT ''"); } catch {}
+try { db.exec("ALTER TABLE murid ADD COLUMN status TEXT NOT NULL DEFAULT 'aktif'"); } catch {}
+try { db.exec("ALTER TABLE sabuk_riwayat ADD COLUMN ket TEXT NOT NULL DEFAULT ''"); } catch {}
 if (!kvGet('kode')) kvSet('kode', DEFAULT_KODE_PELATIH);
 
 function struktur() {
@@ -106,16 +113,30 @@ function buildS(a) {
     S.staff[r.id] = { nama: r.nama, wilayah: r.wilayah_id || '', telp: r.telp || '', foto: r.foto || '' };
 
   const rw = {};
-  for (const r of all('SELECT murid_id,sabuk,tgl FROM sabuk_riwayat ORDER BY id'))
-    (rw[r.murid_id] ??= []).push({ sabuk: r.sabuk, tgl: r.tgl });
+  for (const r of all('SELECT murid_id,sabuk,tgl,ket FROM sabuk_riwayat ORDER BY id'))
+    (rw[r.murid_id] ??= []).push({ sabuk: r.sabuk, tgl: r.tgl, ket: r.ket || '' });
   const mrows = staff ? all('SELECT * FROM murid ORDER BY nama COLLATE NOCASE') : all('SELECT * FROM murid WHERE id=?', a.uid);
-  for (const r of mrows) S.murid[r.id] = {
-    nama: r.nama, noAnggota: r.no_anggota, jk: r.jk, telp: r.telp, tglGabung: r.tgl_gabung,
-    aktif: !!r.aktif, sabuk: r.sabuk, unit: r.unit_id || '', foto: r.foto || '', riwayatSabuk: rw[r.id] || [],
-  };
+  for (const r of mrows) {
+    const st = MURID_STATUS_VALID.has(r.status) ? r.status : (r.aktif ? 'aktif' : 'nonaktif');
+    S.murid[r.id] = {
+      nama: r.nama,
+      noAnggota: r.no_anggota,
+      jk: r.jk,
+      tglLahir: r.tgl_lahir || '',
+      telp: r.telp,
+      kontakDarurat: r.kontak_darurat || '',
+      tglGabung: r.tgl_gabung,
+      aktif: st === 'aktif',
+      status: st,
+      sabuk: r.sabuk,
+      unit: r.unit_id || '',
+      foto: r.foto || '',
+      riwayatSabuk: rw[r.id] || [],
+    };
+  }
 
   for (const r of all('SELECT * FROM sesi ORDER BY tgl DESC,id DESC'))
-    S.sesi[r.id] = { tgl: r.tgl, jam: r.jam || '', materi: r.materi, pelatih: r.pelatih, unit: r.unit_id || '' };
+    S.sesi[r.id] = { tgl: r.tgl, jam: r.jam || '', jenis: r.jenis || 'Latihan Rutin', materi: r.materi, pelatih: r.pelatih, unit: r.unit_id || '' };
 
   const own = staff ? [] : [a.uid];
   for (const r of staff ? all('SELECT * FROM absen') : all('SELECT * FROM absen WHERE murid_id=?', ...own))
@@ -157,16 +178,38 @@ function saveMurid(id, d, { allowPw = true } = {}) {
   const sabuk = d.sabuk === undefined ? (ex?.sabuk || 'putih') : d.sabuk;
   if (!SABUK_IDS.includes(sabuk)) throw bad('Sabuk tidak valid');
   const jk = d.jk === 'Perempuan' ? 'Perempuan' : 'Laki-laki';
+  const tglLahir = d.tglLahir !== undefined ? (dateOk.test(d.tglLahir) ? d.tglLahir : '') : (ex?.tgl_lahir || '');
   const tgl = dateOk.test(d.tglGabung || '') ? d.tglGabung : (ex?.tgl_gabung || today());
+  const telp = d.telp !== undefined ? str(d.telp, 30) : (ex?.telp || '');
+  const kontakDarurat = d.kontakDarurat !== undefined ? str(d.kontakDarurat, 60) : (ex?.kontak_darurat || '');
   const pass = allowPw && typeof d.password === 'string' && d.password.length >= 1 ? hashPw(d.password) : (ex?.pass_hash ?? null);
   const no = str(d.noAnggota, 30) || ex?.no_anggota || nextNoAnggota();
-  const aktif = d.aktif === false ? 0 : 1;
+
+  let status = ex?.status || (ex?.aktif === 0 ? 'nonaktif' : 'aktif');
+  if (d.status && MURID_STATUS_VALID.has(d.status)) status = d.status;
+  else if (d.aktif !== undefined) status = d.aktif === false ? 'nonaktif' : 'aktif';
+  const aktif = status === 'aktif' ? 1 : 0;
+
   const foto = typeof d.foto === 'string' && d.foto.length <= 400_000 ? d.foto : (ex?.foto || '');
-  run(`INSERT INTO murid(id,no_anggota,nama,jk,telp,tgl_gabung,aktif,sabuk,unit_id,foto,pass_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?)
-       ON CONFLICT(id) DO UPDATE SET no_anggota=excluded.no_anggota,nama=excluded.nama,jk=excluded.jk,telp=excluded.telp,
-       tgl_gabung=excluded.tgl_gabung,aktif=excluded.aktif,sabuk=excluded.sabuk,unit_id=excluded.unit_id,foto=excluded.foto,pass_hash=excluded.pass_hash`,
-    id, no, nama, jk, str(d.telp, 30), tgl, aktif, sabuk, unit, foto, pass);
-  if (!ex || ex.sabuk !== sabuk) run('INSERT INTO sabuk_riwayat(murid_id,sabuk,tgl) VALUES(?,?,?)', id, sabuk, today());
+
+  tx(() => {
+    run(`INSERT INTO murid(id,no_anggota,nama,jk,tgl_lahir,telp,kontak_darurat,tgl_gabung,aktif,status,sabuk,unit_id,foto,pass_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET no_anggota=excluded.no_anggota,nama=excluded.nama,jk=excluded.jk,tgl_lahir=excluded.tgl_lahir,
+         telp=excluded.telp,kontak_darurat=excluded.kontak_darurat,tgl_gabung=excluded.tgl_gabung,aktif=excluded.aktif,status=excluded.status,
+         sabuk=excluded.sabuk,unit_id=excluded.unit_id,foto=excluded.foto,pass_hash=excluded.pass_hash`,
+      id, no, nama, jk, tglLahir, telp, kontakDarurat, tgl, aktif, status, sabuk, unit, foto, pass);
+
+    if (Array.isArray(d.riwayatSabuk) && d.riwayatSabuk.length) {
+      run('DELETE FROM sabuk_riwayat WHERE murid_id=?', id);
+      for (const item of d.riwayatSabuk) {
+        if (!SABUK_IDS.includes(item.sabuk)) continue;
+        const rTgl = dateOk.test(item.tgl || '') ? item.tgl : today();
+        run('INSERT INTO sabuk_riwayat(murid_id,sabuk,tgl,ket) VALUES(?,?,?,?)', id, item.sabuk, rTgl, str(item.ket, 120));
+      }
+    } else if (!ex || ex.sabuk !== sabuk) {
+      run('INSERT INTO sabuk_riwayat(murid_id,sabuk,tgl,ket) VALUES(?,?,?,?)', id, sabuk, today(), !ex ? 'Sabuk awal' : 'Perubahan sabuk');
+    }
+  });
 }
 
 const SET = {
@@ -178,10 +221,12 @@ const SET = {
       const nama = d.nama !== undefined ? str(d.nama, 100) : ex.nama;
       if (!nama) throw bad('Nama wajib diisi');
       const jk = d.jk !== undefined ? (d.jk === 'Perempuan' ? 'Perempuan' : 'Laki-laki') : ex.jk;
+      const tglLahir = d.tglLahir !== undefined ? (dateOk.test(d.tglLahir) ? d.tglLahir : '') : (ex.tgl_lahir || '');
       const telp = d.telp !== undefined ? str(d.telp, 30) : ex.telp;
+      const kontakDarurat = d.kontakDarurat !== undefined ? str(d.kontakDarurat, 60) : (ex.kontak_darurat || '');
       const foto = typeof d.foto === 'string' && d.foto.length <= 400_000 ? d.foto : (ex.foto || '');
       const pass = typeof d.password === 'string' && d.password.length >= 1 ? hashPw(d.password) : ex.pass_hash;
-      run('UPDATE murid SET nama=?,jk=?,telp=?,foto=?,pass_hash=? WHERE id=?', nama, jk, telp, foto, pass, key);
+      run('UPDATE murid SET nama=?,jk=?,tgl_lahir=?,telp=?,kontak_darurat=?,foto=?,pass_hash=? WHERE id=?', nama, jk, tglLahir, telp, kontakDarurat, foto, pass, key);
       return;
     }
     need(a, 'pelatih');
@@ -214,12 +259,13 @@ const SET = {
   sesi(a, key, d) {
     need(a, 'pelatih');
     const materi = str(d.materi, 200), tgl = str(d.tgl, 20), jam = str(d.jam, 30);
+    const jenis = str(d.jenis, 60) || 'Latihan Rutin';
     if (!materi || !dateOk.test(tgl)) throw bad('Tanggal dan materi latihan wajib valid');
     const unit = str(d.unit, 64) || null;
     if (unit && !refs('unit', unit)) throw bad('Unit latihan tidak ditemukan');
     const pelaku = str(d.pelatih, 100) || get('SELECT nama FROM staff WHERE id=?', a.uid)?.nama || '';
-    run('INSERT INTO sesi(id,tgl,jam,materi,pelatih,unit_id) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET tgl=excluded.tgl,jam=excluded.jam,materi=excluded.materi,pelatih=excluded.pelatih,unit_id=excluded.unit_id',
-      key, tgl, jam, materi, pelaku, unit);
+    run('INSERT INTO sesi(id,tgl,jam,jenis,materi,pelatih,unit_id) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET tgl=excluded.tgl,jam=excluded.jam,jenis=excluded.jenis,materi=excluded.materi,pelatih=excluded.pelatih,unit_id=excluded.unit_id',
+      key, tgl, jam, jenis, materi, pelaku, unit);
   },
 
   absen(a, key, d) {
@@ -231,11 +277,11 @@ const SET = {
 
     if (a.role === 'murid') {
       if (uid !== a.uid) throw forbidden();
-      if (!['hadir', 'izin', 'sakit'].includes(d.status)) throw bad('Status absensi tidak valid');
+      if (!['hadir', 'terlambat', 'izin', 'sakit'].includes(d.status)) throw bad('Status absensi tidak valid');
       if (s.tgl !== today()) throw bad('Absensi mandiri hanya dibuka pada hari latihan berlangsung');
     } else {
       need(a, 'pelatih');
-      if (!['hadir', 'izin', 'sakit', 'alpha'].includes(d.status)) throw bad('Status absensi tidak valid');
+      if (!['hadir', 'terlambat', 'izin', 'sakit', 'alpha'].includes(d.status)) throw bad('Status absensi tidak valid');
     }
     const waktu = new Date(Date.now() + TZ_OFFSET * 36e5).toISOString();
     run(`INSERT INTO absen(sesi_id,murid_id,status,updated_at) VALUES(?,?,?,?)
@@ -322,7 +368,7 @@ const ROUTES = {
       if (!q || !pw) throw bad('Nama/nomor anggota dan kata sandi wajib diisi');
       const m = get('SELECT * FROM murid WHERE LOWER(nama)=LOWER(?) OR LOWER(no_anggota)=LOWER(?)', q, q);
       if (!m || !checkPw(pw, m.pass_hash)) { failed(req); throw new HttpError(401, 'Nama/nomor anggota atau kata sandi salah'); }
-      if (!m.aktif) throw new HttpError(403, 'Akun Anda dinonaktifkan, hubungi pelatih');
+      if (m.status === 'nonaktif' || !m.aktif) throw new HttpError(403, 'Akun Anda dinonaktifkan, hubungi pelatih');
       return sessionOut('murid', m.id);
     }
     if (role === 'pelatih') {
@@ -347,12 +393,14 @@ const ROUTES = {
       return sessionOut('pelatih', id);
     }
     const nama = str(b.nama, 100), pw = String(b.password || '');
-    const jk = str(b.jk, 20), telp = str(b.telp, 30);
+    const jk = str(b.jk, 20), tglLahir = str(b.tglLahir, 20);
+    const telp = str(b.telp, 30), kontakDarurat = str(b.kontakDarurat, 60);
     const wilayahNama = str(b.wilayah, 100), cabangNama = str(b.cabang, 100), unitNama = str(b.unit, 100);
     const sabuk = str(b.sabuk, 30), noAnggota = str(b.noAnggota, 30);
-    if (!nama || !jk || !telp || !wilayahNama || !cabangNama || !unitNama || !sabuk || !noAnggota || !pw)
+    if (!nama || !jk || !tglLahir || !telp || !kontakDarurat || !wilayahNama || !cabangNama || !unitNama || !sabuk || !noAnggota || !pw)
       throw bad('Semua kolom pendaftaran wajib diisi');
     if (jk !== 'Laki-laki' && jk !== 'Perempuan') throw bad('Jenis kelamin tidak valid');
+    if (!dateOk.test(tglLahir)) throw bad('Tanggal lahir tidak valid');
     if (!SABUK_IDS.includes(sabuk)) throw bad('Tingkatan sabuk tidak valid');
     if (get('SELECT 1 AS x FROM murid WHERE LOWER(nama)=LOWER(?)', nama))
       throw bad('Nama sudah terdaftar, silakan masuk');
@@ -379,7 +427,21 @@ const ROUTES = {
     }
 
     const id = 'm' + crypto.randomBytes(6).toString('hex');
-    saveMurid(id, { nama, noAnggota, jk, telp, unit: u.id, sabuk, password: pw });
+    const tglDaftar = today();
+    saveMurid(id, {
+      nama,
+      noAnggota,
+      jk,
+      tglLahir,
+      telp,
+      kontakDarurat,
+      unit: u.id,
+      sabuk,
+      riwayatSabuk: [{ sabuk, tgl: tglDaftar, ket: 'Sabuk awal' }],
+      status: 'aktif',
+      aktif: true,
+      password: pw
+    });
     return sessionOut('murid', id);
   },
 
@@ -427,9 +489,13 @@ const ROUTES = {
       for (const r of (b.cabang || [])) run('INSERT INTO cabang(id,nama,wilayah_id) VALUES(?,?,?)', r.id, r.nama, r.wilayah_id);
       for (const r of (b.unit || [])) run('INSERT INTO unit(id,nama,lokasi,cabang_id) VALUES(?,?,?,?)', r.id, r.nama, r.lokasi || '', r.cabang_id);
       for (const r of (b.staff || [])) run('INSERT OR IGNORE INTO staff(id,nama,wilayah_id,telp,foto,pass_hash) VALUES(?,?,?,?,?,?)', r.id, r.nama, r.wilayah_id || null, r.telp || '', r.foto || '', r.pass_hash || null);
-      for (const r of (b.murid || [])) run('INSERT INTO murid(id,no_anggota,nama,jk,telp,tgl_gabung,aktif,sabuk,unit_id,foto,pass_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?)', r.id, r.no_anggota, r.nama, r.jk || 'Laki-laki', r.telp || '', r.tgl_gabung || '', r.aktif ?? 1, r.sabuk || 'putih', r.unit_id || null, r.foto || '', r.pass_hash || null);
-      for (const r of (b.sabuk_riwayat || [])) run('INSERT INTO sabuk_riwayat(murid_id,sabuk,tgl) VALUES(?,?,?)', r.murid_id, r.sabuk, r.tgl);
-      for (const r of (b.sesi || [])) run('INSERT INTO sesi(id,tgl,jam,materi,pelatih,unit_id) VALUES(?,?,?,?,?,?)', r.id, r.tgl, r.jam || '', r.materi, r.pelatih || '', r.unit_id || null);
+      for (const r of (b.murid || [])) {
+        const st = MURID_STATUS_VALID.has(r.status) ? r.status : ((r.aktif ?? 1) ? 'aktif' : 'nonaktif');
+        run('INSERT INTO murid(id,no_anggota,nama,jk,tgl_lahir,telp,kontak_darurat,tgl_gabung,aktif,status,sabuk,unit_id,foto,pass_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          r.id, r.no_anggota, r.nama, r.jk || 'Laki-laki', r.tgl_lahir || '', r.telp || '', r.kontak_darurat || '', r.tgl_gabung || '', st === 'aktif' ? 1 : 0, st, r.sabuk || 'putih', r.unit_id || null, r.foto || '', r.pass_hash || null);
+      }
+      for (const r of (b.sabuk_riwayat || [])) run('INSERT INTO sabuk_riwayat(murid_id,sabuk,tgl,ket) VALUES(?,?,?,?)', r.murid_id, r.sabuk, r.tgl, r.ket || '');
+      for (const r of (b.sesi || [])) run('INSERT INTO sesi(id,tgl,jam,jenis,materi,pelatih,unit_id) VALUES(?,?,?,?,?,?,?)', r.id, r.tgl, r.jam || '', r.jenis || 'Latihan Rutin', r.materi, r.pelatih || '', r.unit_id || null);
       for (const r of (b.absen || [])) run('INSERT INTO absen(sesi_id,murid_id,status,updated_at) VALUES(?,?,?,?)', r.sesi_id, r.murid_id, r.status, r.updated_at || '');
       if (Array.isArray(b.materi) && b.materi.length) {
         run('DELETE FROM materi');
