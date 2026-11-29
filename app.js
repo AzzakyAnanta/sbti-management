@@ -499,7 +499,8 @@ function vRaport() {
   const staff = role !== 'murid';
   const ms = staff ? muridList(true, true) : [S.murid[uid] ? { id: uid, ...S.murid[uid] } : null].filter(Boolean);
   if (!staff) R = { ...R, mode: 'ind', u: uid };
-  if (!R.u || !ms.some(m => m.id === R.u)) R.u = ms[0]?.id || '';
+  if (R.u && !ms.some(m => m.id === R.u)) R.u = '';
+
   const daftarPelatih = [...new Set([
     ...Object.values(S.staff || {}).map(x => x.nama).filter(Boolean),
     ...Object.values(S.sesi || {}).map(x => x.pelatih).filter(Boolean)
@@ -508,14 +509,26 @@ function vRaport() {
   const pelatihSesi = mAktif ? Object.values(S.sesi || {}).find(s => ym(s.tgl) === R.p && (!s.unit || s.unit === mAktif.unit) && s.pelatih)?.pelatih : '';
   const pelatihAktif = R.pelatih || (role === 'pelatih' && S.staff?.[uid]?.nama) || pelatihSesi || daftarPelatih[0] || '';
   if (!R.pelatih && pelatihAktif) R.pelatih = pelatihAktif;
+
   return `<h2>Raport Bulanan</h2>${staff ? filterBarHTML() : ''}
   <div class="row np"><input type="month" value="${R.p}" onchange="R.p=this.value||R.p;render()">
-    ${staff ? `<select onchange="R.mode=this.value;render()"><option value="ind" ${R.mode === 'ind' ? 'selected' : ''}>Raport individu</option><option value="all" ${R.mode === 'all' ? 'selected' : ''}>Rekap seluruh anggota</option></select>
-      ${R.mode === 'ind' ? `<select onchange="R.u=this.value;render()">${ms.map(m => `<option value="${m.id}" ${m.id === R.u ? 'selected' : ''}>${E(m.nama)}</option>`).join('')}</select>` : ''}
-      <button class="b p" onclick="window.print()">Cetak Raport</button>
-      <button class="b" onclick="toast('Pilih Simpan sebagai PDF pada dialog cetak');window.print()">Download PDF</button>` : `<label class="b" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">📷 Upload Foto Raport<input type="file" accept="image/*" style="display:none" onchange="uploadMyFoto(this.files[0])"></label>`}
-    ${R.mode === 'ind' ? `<select title="Pilih Nama Pelatih" onchange="R.pelatih=this.value;render()"><option value="">-- Pilih Pelatih --</option>${daftarPelatih.map(nm => `<option value="${E(nm)}" ${nm === pelatihAktif ? 'selected' : ''}>${E(nm)}</option>`).join('')}</select>` : ''}
-  </div>${R.mode === 'all' && staff ? rekapHTML(R.p) : R.u ? rptHTML(R.u, R.p) : '<div class="card">Belum ada anggota.</div>'}`;
+    ${staff
+      ? `<select onchange="R.mode=this.value;render()">
+           <option value="ind" ${R.mode === 'ind' ? 'selected' : ''}>Raport individu</option>
+           <option value="all" ${R.mode === 'all' ? 'selected' : ''}>Rekap seluruh anggota</option>
+         </select>
+         ${R.mode === 'ind' ? `<select onchange="R.u=this.value;render()">
+           <option value="">-- Pilih Nama Anggota --</option>
+           ${ms.map(m => `<option value="${m.id}" ${m.id === R.u ? 'selected' : ''}>${E(m.nama)}</option>`).join('')}
+         </select>` : ''}
+         <button class="b p" onclick="window.print()">Cetak Raport</button>
+         <button class="b" onclick="toast('Pilih Simpan sebagai PDF pada dialog cetak');window.print()">Download PDF</button>`
+      : `<label class="b" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">📷 Upload Foto Raport<input type="file" accept="image/*" style="display:none" onchange="uploadMyFoto(this.files[0])"></label>`}
+    ${R.mode === 'ind' ? `<select title="Pilih Nama Pelatih" onchange="R.pelatih=this.value;render()">
+      <option value="">-- Pilih Pelatih --</option>
+      ${daftarPelatih.map(nm => `<option value="${E(nm)}" ${nm === pelatihAktif ? 'selected' : ''}>${E(nm)}</option>`).join('')}
+    </select>` : ''}
+  </div>${R.mode === 'all' && staff ? rekapHTML(R.p) : R.u ? rptHTML(R.u, R.p) : '<div class="card">Silakan pilih nama anggota terlebih dahulu pada dropdown di atas.</div>'}`;
 }
 
 async function uploadMyFoto(fl) {
