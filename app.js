@@ -9,6 +9,23 @@ const fm = p => new Date(p + '-01T00:00').toLocaleDateString('id-ID', { month: '
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
 const ym = t => (t || '').slice(0, 7);
 
+const hitungUsia = tgl => {
+  if (!tgl) return '-';
+  const b = new Date(tgl + 'T00:00:00'), n = new Date();
+  if (isNaN(b)) return '-';
+  let u = n.getFullYear() - b.getFullYear();
+  const m = n.getMonth() - b.getMonth();
+  if (m < 0 || (m === 0 && n.getDate() < b.getDate())) u--;
+  return u >= 0 ? `${u} thn` : '-';
+};
+
+const statusMurid = m => {
+  if (m?.status) return m.status;
+  return m?.aktif === false ? 'nonaktif' : 'aktif';
+};
+
+const isMuridAktif = m => statusMurid(m) === 'aktif';
+
 const SABUK_LIST = [
   { id: 'putih', nama: 'Putih' },
   { id: 'kuning', nama: 'Kuning' },
@@ -21,6 +38,9 @@ const SABUK_LIST = [
   { id: 'hitam-3', nama: 'Hitam Strip 3' },
 ];
 const sabukNama = id => (S.meta?.sabuk || SABUK_LIST).find(x => x.id === id)?.nama || 'Putih';
+
+const JENIS_SESI = ['Latihan Rutin', 'TC Kejuaraan', 'Ujian Kenaikan Tingkat (UKT)'];
+const STATUS_ABSEN = ['hadir', 'terlambat', 'izin', 'sakit', 'alpha'];
 
 const KAT_ICONS = { Fisik: '🏃', Kelincahan: '⚡', Kekuatan: '💪', Jurus: '🥋' };
 const IC = {
@@ -37,11 +57,11 @@ const IC = {
   profil: '👤'
 };
 
-let uid, role = null, view = '', sel = null, Q = '', QSabuk = '';
+let uid, role = null, view = '', sel = null, Q = '', QSabuk = '', QStatus = '';
 let S = { wilayah: {}, cabang: {}, unit: {}, murid: {}, staff: {}, sesi: {}, absen: {}, nilai: {}, materi: {}, cfg: {}, meta: { sabuk: SABUK_LIST } };
 let PUB = { wilayah: {}, cabang: {}, unit: {}, site: {} };
 let F = { w: '', c: '', u: '' };
-let R = { p: today().slice(0, 7), mode: 'ind', u: '', pelatih: '' };
+let R = { p: today().slice(0, 7), mode: 'ind', u: '', pelatih: '', uktBulan: 3, uktMin: 75, uktFilter: 'all' };
 let absDate = today(), calModalMonth = today().slice(0, 7);
 
 const toast = t => {
@@ -127,7 +147,7 @@ const sesiList = (filtered = true) => Object.entries(S.sesi || {})
 
 const muridList = (includeInactive = false, filtered = true) => Object.entries(S.murid || {})
   .map(([id, m]) => ({ id, ...m }))
-  .filter(m => (includeInactive || m.aktif !== false) && (!filtered || matchUnitFilter(m.unit)))
+  .filter(m => (includeInactive || isMuridAktif(m)) && (!filtered || matchUnitFilter(m.unit)))
   .sort((a, b) => a.nama.localeCompare(b.nama));
 
 function rap(u, p) {
@@ -137,7 +157,7 @@ function rap(u, p) {
     .filter(s => ym(s.tgl) === p && (!s.unit || s.unit === mUnit))
     .reverse();
 
-  const c = { hadir: 0, izin: 0, sakit: 0, alpha: 0 }, mm = {}, cat = [];
+  const c = { hadir: 0, terlambat: 0, izin: 0, sakit: 0, alpha: 0 }, mm = {}, cat = [];
   ss.forEach(s => {
     const a = S.absen[s.id + '_' + u]?.status;
     if (a in c) c[a]++;
@@ -145,13 +165,48 @@ function rap(u, p) {
     if (d != null) (mm[s.materi] ??= []).push(d);
     if (n?.catatan) cat.push([s.tgl, s.materi, n.catatan]);
   });
+  const masuk = c.hadir + c.terlambat;
   return {
     tot: ss.length,
     c,
-    pct: ss.length ? (c.hadir / ss.length) * 100 : null,
+    masuk,
+    pct: ss.length ? (masuk / ss.length) * 100 : null,
     mats: Object.entries(mm).map(([m, a]) => ({ m, n: a.length, r: avg(a) })),
     all: avg(Object.values(mm).flat()),
     cat
+  };
+}
+
+function rapPeriode(u, endYm, jumlahBulan = 3) {
+  const [ey, em] = endYm.split('-').map(Number);
+  const startDt = new Date(ey, em - jumlahBulan, 1);
+  const startYm = `${startDt.getFullYear()}-${String(startDt.getMonth() + 1).padStart(2, '0')}`;
+  const mUnit = S.murid[u]?.unit || '';
+
+  const ss = Object.entries(S.sesi || {})
+    .map(([id, s]) => ({ id, ...s }))
+    .filter(s => {
+      const m = ym(s.tgl);
+      return m >= startYm && m <= endYm && (!s.unit || s.unit === mUnit);
+    });
+
+  const c = { hadir: 0, terlambat: 0, izin: 0, sakit: 0, alpha: 0 }, nilaiList = [];
+  ss.forEach(s => {
+    const a = S.absen[s.id + '_' + u]?.status;
+    if (a in c) c[a]++;
+    const d = dAvg(S.nilai[s.id + '_' + u]);
+    if (d != null) nilaiList.push(d);
+  });
+  const masuk = c.hadir + c.terlambat;
+  const pct = ss.length ? (masuk / ss.length) * 100 : 0;
+  return {
+    startYm,
+    endYm,
+    tot: ss.length,
+    c,
+    masuk,
+    pct,
+    all: avg(nilaiList)
   };
 }
 
@@ -174,7 +229,7 @@ function render() {
   if (!entered) { A.innerHTML = authHTML(); return; }
   const nav = role === 'murid'
     ? [['absen', 'Absen'], ['materi', 'Materi Latihan'], ['nilai', 'Raport Saya'], ['profil', 'Profil']]
-    : [['dash', 'Dashboard'], ['wilayah', 'Wilayah & Unit'], ['anggota', 'Anggota'], ['latihan', 'Latihan & Absen'], ['raport', 'Raport'], ['atur', 'Pengaturan'], ['web', 'Ubah Website'], ['profil', 'Profil']];
+    : [['dash', 'Dashboard'], ['wilayah', 'Wilayah & Unit'], ['anggota', 'Anggota'], ['latihan', 'Latihan & Absen'], ['raport', 'Raport & UKT'], ['atur', 'Pengaturan'], ['web', 'Ubah Website'], ['profil', 'Profil']];
 
   if (!nav.some(n => n[0] === view)) view = nav[0][0];
   let V = '';
@@ -215,7 +270,10 @@ function authHTML() {
           <option value="Laki-laki" ${v('rj') === 'Perempuan' ? '' : 'selected'}>Laki-laki</option>
           <option value="Perempuan" ${v('rj') === 'Perempuan' ? 'selected' : ''}>Perempuan</option>
         </select>
-        <input id="rt" placeholder="Nomor telepon *" value="${E(v('rt'))}" required>
+        <label class="m" style="display:block;font-size:12px;margin:2px 0 4px">Tanggal Lahir *</label>
+        <input id="rl" type="date" value="${E(v('rl'))}" required>
+        <input id="rt" placeholder="Nomor telepon siswa *" value="${E(v('rt'))}" required>
+        <input id="rd" placeholder="Nomor kontak darurat / orang tua *" value="${E(v('rd'))}" required>
         <input id="rw" list="wilayah-suggest" placeholder="Wilayah (mis. Tangerang Kota / Jakarta Barat) *" value="${E(v('rw'))}" required>
         <datalist id="wilayah-suggest">${ws.map(w => `<option value="${E(w.nama)}">`).join('')}</datalist>
         <input id="rc" list="cabang-suggest" placeholder="Cabang *" value="${E(v('rc'))}" required>
@@ -271,7 +329,7 @@ function vDash() {
   const p = today().slice(0, 7);
   const ws = listWilayah(), cs = listCabang(F.w), us = listUnit(F.c, F.w);
   const ms = muridList(false, true), ss = sesiList(true), sp = ss.filter(s => ym(s.tgl) === p);
-  const h = sp.reduce((n, s) => n + ms.filter(m => S.absen[s.id + '_' + m.id]?.status === 'hadir').length, 0);
+  const h = sp.reduce((n, s) => n + ms.filter(m => ['hadir', 'terlambat'].includes(S.absen[s.id + '_' + m.id]?.status)).length, 0);
   const td = ss.filter(s => s.tgl === today());
 
   return `<h2>Dashboard</h2>${filterBarHTML()}
@@ -280,7 +338,7 @@ function vDash() {
     ${td.length ? td.map(s => {
       const targetMs = s.unit ? ms.filter(m => m.unit === s.unit) : ms;
       const belum = targetMs.filter(m => !S.absen[s.id + '_' + m.id]);
-      return `<p><b>${E(s.materi)}</b>${s.jam ? ` <span class="m">(🕒 ${E(s.jam)})</span>` : ''} — sudah absen ${targetMs.length - belum.length} dari ${targetMs.length}</p>`;
+      return `<p><b>${E(s.materi)}</b> ${s.jenis ? `<span class="m">[${E(s.jenis)}]</span>` : ''}${s.jam ? ` <span class="m">(🕒 ${E(s.jam)})</span>` : ''} — sudah absen ${targetMs.length - belum.length} dari ${targetMs.length}</p>`;
     }).join('') : '<p class="m">Belum ada latihan hari ini. Buat latihan di menu Latihan & Absen.</p>'}
   </div>
   <div class="card"><h3 style="margin-top:0">Ringkasan perkembangan (${fm(p)})</h3>
@@ -326,32 +384,101 @@ function editCabang(id) { const c = S.cabang[id]; modal(`<h3 style="margin-top:0
 function addUnit(cId) { modal(`<h3 style="margin-top:0">Tambah Unit Latihan</h3><input id="nu" placeholder="Nama unit"><input id="nl" placeholder="Lokasi (opsional)"><div class="btns"><button class="b p" onclick="save('unit/u'+Date.now(),{nama:v('nu').trim(),lokasi:v('nl').trim(),cabang:'${cId}'});modal('')">Simpan</button><button class="b" onclick="modal('')">Batal</button></div>`); }
 function editUnit(id) { const u = S.unit[id]; modal(`<h3 style="margin-top:0">Ubah Unit</h3><input id="eu" value="${E(u.nama)}"><input id="el" value="${E(u.lokasi)}"><div class="btns"><button class="b p" onclick="save('unit/${id}',{nama:v('eu').trim(),lokasi:v('el').trim(),cabang:'${u.cabang}'});modal('')">Simpan</button><button class="b" onclick="modal('')">Batal</button></div>`); }
 
+function badgeStatusMurid(st) {
+  if (st === 'cuti') return `<span style="padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;background:rgba(250,204,21,.16);color:#facc15;border:1px solid rgba(250,204,21,.35)">Cuti</span>`;
+  if (st === 'nonaktif') return `<span style="padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;background:rgba(248,113,113,.16);color:#f87171;border:1px solid rgba(248,113,113,.35)">Nonaktif</span>`;
+  return `<span style="padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;background:rgba(74,222,128,.16);color:#4ade80;border:1px solid rgba(74,222,128,.35)">Aktif</span>`;
+}
+
 function vAnggota() {
   const q = Q.toLowerCase();
-  const ms = muridList(true, true).filter(m => (m.nama + ' ' + m.noAnggota).toLowerCase().includes(q) && (!QSabuk || m.sabuk === QSabuk));
+  const ms = muridList(true, true).filter(m =>
+    (m.nama + ' ' + m.noAnggota).toLowerCase().includes(q) &&
+    (!QSabuk || m.sabuk === QSabuk) &&
+    (!QStatus || statusMurid(m) === QStatus)
+  );
   return `<h2>Data Anggota</h2>${filterBarHTML()}
   <div class="row"><input placeholder="Cari nama / nomor anggota" value="${E(Q)}" oninput="Q=this.value;render();this.focus()">
     <select onchange="QSabuk=this.value;render()"><option value="">Semua sabuk</option>${SABUK_LIST.map(s => `<option value="${s.id}" ${QSabuk === s.id ? 'selected' : ''}>${E(s.nama)}</option>`).join('')}</select>
+    <select onchange="QStatus=this.value;render()">
+      <option value="">Semua status</option>
+      <option value="aktif" ${QStatus === 'aktif' ? 'selected' : ''}>Aktif</option>
+      <option value="cuti" ${QStatus === 'cuti' ? 'selected' : ''}>Cuti</option>
+      <option value="nonaktif" ${QStatus === 'nonaktif' ? 'selected' : ''}>Nonaktif</option>
+    </select>
     <button class="b p" onclick="mForm('')">+ Tambah Anggota</button>
   </div>
-  <div class="card tw"><table><tr><th>No. Anggota</th><th>Nama</th><th>Sabuk</th><th>Unit latihan</th><th>JK</th><th>Telepon</th><th>Status</th><th></th></tr>
-    ${ms.map(m => `<tr><td>${E(m.noAnggota)}</td><td>${E(m.nama)}</td><td><b>${E(sabukNama(m.sabuk))}</b></td><td>${E(unitLabel(m.unit))}</td><td>${E(m.jk)}</td><td>${E(m.telp || '-')}</td><td>${m.aktif === false ? 'Nonaktif' : 'Aktif'}</td>
-      <td style="white-space:nowrap"><button class="b" onclick="R.mode='ind';R.u='${m.id}';go('raport')">Raport</button> <button class="b" onclick="mForm('${m.id}')">Edit</button> <button class="b" onclick="save('murid/${m.id}',{...S.murid['${m.id}'],aktif:S.murid['${m.id}'].aktif===false})">${m.aktif === false ? 'Aktifkan' : 'Nonaktifkan'}</button> <button class="b d" onclick="if(confirm('Hapus anggota ini?'))del('murid/${m.id}')">Hapus</button></td></tr>`).join('') || '<tr><td colspan="8" class="m">Belum ada anggota.</td></tr>'}
+  <div class="card tw"><table><tr><th>No. Anggota</th><th>Nama</th><th>Usia</th><th>Sabuk</th><th>Unit latihan</th><th>Kontak / Darurat</th><th>Status</th><th></th></tr>
+    ${ms.map(m => {
+      const st = statusMurid(m);
+      return `<tr><td>${E(m.noAnggota)}</td><td><b>${E(m.nama)}</b><div class="m" style="font-size:11.5px">${E(m.jk || '')}${m.tglGabung ? ' · Gabung ' + fd(m.tglGabung) : ''}</div></td><td>${hitungUsia(m.tglLahir)}</td><td><b>${E(sabukNama(m.sabuk))}</b></td><td>${E(unitLabel(m.unit))}</td><td><div>${E(m.telp || '-')}</div>${m.kontakDarurat ? `<div class="m" style="font-size:11.5px">🆘 ${E(m.kontakDarurat)}</div>` : ''}</td><td>${badgeStatusMurid(st)}</td>
+      <td style="white-space:nowrap"><button class="b" onclick="openSabukHistory('${m.id}')" title="Riwayat Kenaikan Sabuk">🥋 Sabuk</button> <button class="b" onclick="R.mode='ind';R.u='${m.id}';go('raport')">Raport</button> <button class="b" onclick="mForm('${m.id}')">Edit</button> <button class="b d" onclick="if(confirm('Hapus anggota ini?'))del('murid/${m.id}')">Hapus</button></td></tr>`;
+    }).join('') || '<tr><td colspan="8" class="m">Belum ada anggota.</td></tr>'}
   </table></div>`;
+}
+
+function openSabukHistory(id) {
+  const m = S.murid[id];
+  if (!m) return;
+  const hist = (m.riwayatSabuk && m.riwayatSabuk.length)
+    ? m.riwayatSabuk
+    : [{ sabuk: m.sabuk || 'putih', tgl: m.tglGabung || today(), ket: 'Sabuk awal' }];
+  modal(`<h3 style="margin-top:0">Riwayat Sabuk · ${E(m.nama)}</h3>
+    <div style="margin-bottom:12px">
+      ${hist.slice().reverse().map(h => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border:1px solid var(--l);border-radius:8px;margin-bottom:6px;background:var(--bg)">
+        <div><b>Sabuk ${E(sabukNama(h.sabuk))}</b>${h.ket ? `<div class="m" style="font-size:12px">${E(h.ket)}</div>` : ''}</div>
+        <span class="m" style="font-size:12px">${fd(h.tgl)}</span>
+      </div>`).join('')}
+    </div>
+    <div style="border-top:1px solid var(--l);padding-top:10px">
+      <b style="font-size:13.5px">Catat Kenaikan Tingkat Baru</b>
+      <div class="row" style="margin-top:6px">
+        <select id="hs_sabuk" style="flex:1">${SABUK_LIST.map(s => `<option value="${s.id}" ${s.id === m.sabuk ? 'selected' : ''}>${E(s.nama)}</option>`).join('')}</select>
+        <input id="hs_tgl" type="date" value="${today()}">
+      </div>
+      <input id="hs_ket" placeholder="Keterangan ujian / lokasi UKT (opsional)">
+    </div>
+    <div class="btns">
+      <button class="b p" onclick="saveSabukHistory('${id}')">Simpan Kenaikan</button>
+      <button class="b" onclick="modal('')">Tutup</button>
+    </div>`);
+}
+
+async function saveSabukHistory(id) {
+  const m = S.murid[id];
+  if (!m) return;
+  const sabukBaru = v('hs_sabuk');
+  const tgl = v('hs_tgl') || today();
+  const ket = v('hs_ket').trim() || 'Kenaikan tingkat';
+  const prev = (m.riwayatSabuk && m.riwayatSabuk.length)
+    ? [...m.riwayatSabuk]
+    : [{ sabuk: m.sabuk || 'putih', tgl: m.tglGabung || tgl, ket: 'Sabuk awal' }];
+  prev.push({ sabuk: sabukBaru, tgl, ket });
+  await save('murid/' + id, { ...m, sabuk: sabukBaru, riwayatSabuk: prev });
+  modal('');
+  toast('Riwayat kenaikan sabuk dicatat');
 }
 
 const modal = h => { const m = $('#modal'); m.innerHTML = h ? `<div class="card">${h}</div>` : ''; m.style.display = h ? 'flex' : 'none'; };
 
 function mForm(id) {
-  const m = S.murid[id] || {}, allUnits = listUnit();
+  const m = S.murid[id] || {}, allUnits = listUnit(), st = statusMurid(m);
   modal(`<h3 style="margin-top:0">${id ? 'Edit' : 'Tambah'} Anggota</h3>
     <input id="fn" placeholder="Nama lengkap" value="${E(m.nama)}">
     <input id="fo" placeholder="Nomor anggota" value="${E(m.noAnggota || 'SBTI-' + String(Object.keys(S.murid).length + 1).padStart(3, '0'))}">
-    <select id="fs" style="width:100%;margin-bottom:8px">${SABUK_LIST.map(s => `<option value="${s.id}" ${(m.sabuk || 'putih') === s.id ? 'selected' : ''}>${E(s.nama)}</option>`).join('')}</select>
+    <div class="row" style="margin-bottom:8px">
+      <div style="flex:1"><label class="m" style="font-size:12px">Jenis Kelamin</label><select id="fj" style="width:100%;margin:0"><option ${m.jk === 'Perempuan' ? '' : 'selected'}>Laki-laki</option><option ${m.jk === 'Perempuan' ? 'selected' : ''}>Perempuan</option></select></div>
+      <div style="flex:1"><label class="m" style="font-size:12px">Tanggal Lahir</label><input id="flh" type="date" value="${m.tglLahir || ''}" style="width:100%;margin:0"></div>
+    </div>
+    <div class="row" style="margin-bottom:8px">
+      <div style="flex:1"><label class="m" style="font-size:12px">Tingkatan Sabuk</label><select id="fs" style="width:100%;margin:0">${SABUK_LIST.map(s => `<option value="${s.id}" ${(m.sabuk || 'putih') === s.id ? 'selected' : ''}>${E(s.nama)}</option>`).join('')}</select></div>
+      <div style="flex:1"><label class="m" style="font-size:12px">Status Keaktifan</label><select id="fst" style="width:100%;margin:0"><option value="aktif" ${st === 'aktif' ? 'selected' : ''}>Aktif</option><option value="cuti" ${st === 'cuti' ? 'selected' : ''}>Cuti</option><option value="nonaktif" ${st === 'nonaktif' ? 'selected' : ''}>Nonaktif</option></select></div>
+    </div>
     <select id="fu" style="width:100%;margin-bottom:8px"><option value="">-- Pilih Unit Latihan --</option>${allUnits.map(u => `<option value="${u.id}" ${m.unit === u.id ? 'selected' : ''}>${E(unitLabel(u.id))}</option>`).join('')}</select>
-    <select id="fj" style="width:100%;margin-bottom:8px"><option ${m.jk === 'Perempuan' ? '' : 'selected'}>Laki-laki</option><option ${m.jk === 'Perempuan' ? 'selected' : ''}>Perempuan</option></select>
+    <label class="m" style="font-size:12px">Tanggal Bergabung</label>
     <input id="fg" type="date" value="${m.tglGabung || today()}">
-    <input id="ft" placeholder="Nomor telepon" value="${E(m.telp)}">
+    <input id="ft" placeholder="Nomor telepon siswa" value="${E(m.telp)}">
+    <input id="fdar" placeholder="Nomor kontak darurat / orang tua" value="${E(m.kontakDarurat || '')}">
     <input id="fp" type="password" placeholder="${id ? 'Ganti kata sandi (opsional)' : 'Kata sandi login murid'}">
     <label class="m">Pas Foto Raport (3x4, opsional)</label>
     <input id="ff" type="file" accept="image/*">
@@ -360,7 +487,30 @@ function mForm(id) {
 
 async function mSave(id) {
   const n = v('fn').trim(); if (!n) return toast('Nama wajib diisi');
-  const payload = { ...(S.murid[id] || { aktif: true }), nama: n, noAnggota: v('fo'), sabuk: v('fs'), unit: v('fu'), jk: v('fj'), tglGabung: v('fg'), telp: v('ft') };
+  const old = S.murid[id] || {};
+  const sabukBaru = v('fs');
+  const st = v('fst') || 'aktif';
+  const riwayatSabuk = [...(old.riwayatSabuk || [])];
+  if (!id && !riwayatSabuk.length) {
+    riwayatSabuk.push({ sabuk: sabukBaru, tgl: v('fg') || today(), ket: 'Sabuk awal' });
+  } else if (id && old.sabuk && old.sabuk !== sabukBaru) {
+    riwayatSabuk.push({ sabuk: sabukBaru, tgl: today(), ket: 'Perubahan sabuk' });
+  }
+  const payload = {
+    ...old,
+    aktif: st === 'aktif',
+    status: st,
+    nama: n,
+    noAnggota: v('fo'),
+    sabuk: sabukBaru,
+    riwayatSabuk,
+    unit: v('fu'),
+    jk: v('fj'),
+    tglLahir: v('flh'),
+    tglGabung: v('fg'),
+    telp: v('ft'),
+    kontakDarurat: v('fdar').trim()
+  };
   if (v('fp')) payload.password = v('fp');
   const fl = $('#ff')?.files?.[0];
   if (fl) payload.foto = await shrink(fl, 240, 320);
@@ -375,6 +525,7 @@ function vLatihan() {
   <div class="card"><h3 style="margin-top:0">Buat latihan baru</h3>
     <div class="row">
       <select id="su"><option value="">Pilih unit latihan</option>${us.map(u => `<option value="${u.id}" ${F.u === u.id ? 'selected' : ''}>${E(unitLabel(u.id))}</option>`).join('')}</select>
+      <select id="sjenis">${JENIS_SESI.map(j => `<option value="${E(j)}">${E(j)}</option>`).join('')}</select>
       <input id="st" type="date" value="${today()}">
       <div style="display:inline-flex;align-items:center;gap:6px">
         <input id="sj1" type="time" value="00:00" title="Jam Mulai Latihan">
@@ -383,14 +534,14 @@ function vLatihan() {
       </div>
     </div>
     <div class="row">${kats.map((k, idx) => `<label style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--l);border-radius:8px;cursor:pointer;background:var(--c)"><input type="checkbox" name="skat" value="${k}" ${idx === 0 ? 'checked' : ''} style="margin:0"><span>${KAT_ICONS[k]} ${k}</span></label>`).join('')}</div>
-    <div class="row"><input id="sm" placeholder="Keterangan (opsional, mis. Jurus 1–3)" style="flex:1;min-width:220px"><button class="b p" onclick="addSesi()">Simpan Latihan</button></div>
+    <div class="row"><input id="sm" placeholder="Keterangan / Log materi (opsional, mis. Jurus 1–3)" style="flex:1;min-width:220px"><button class="b p" onclick="addSesi()">Simpan Latihan</button></div>
   </div>
-  <div class="card tw"><table><tr><th>Tanggal & Jam</th><th>Unit</th><th>Materi</th><th>Hadir</th><th>Dinilai</th><th></th></tr>
+  <div class="card tw"><table><tr><th>Tanggal & Jam</th><th>Jenis</th><th>Unit</th><th>Materi</th><th>Hadir</th><th>Dinilai</th><th></th></tr>
     ${sesiList(true).map(s => {
-      const hadir = Object.keys(S.absen).filter(x => x.startsWith(s.id + '_') && S.absen[x].status === 'hadir').length;
+      const hadir = Object.keys(S.absen).filter(x => x.startsWith(s.id + '_') && ['hadir', 'terlambat'].includes(S.absen[x].status)).length;
       const dinilai = Object.keys(S.nilai).filter(x => x.startsWith(s.id + '_')).length;
-      return `<tr><td>${fd(s.tgl)}${s.jam ? `<div class="m" style="font-size:12px">🕒 ${E(s.jam)}</div>` : ''}</td><td>${E(S.unit[s.unit]?.nama || 'Semua Unit')}</td><td>${E(s.materi)}</td><td>${hadir}</td><td>${dinilai}</td><td><button class="b" onclick="sel='${s.id}';render()">Buka</button></td></tr>`;
-    }).join('') || '<tr><td colspan="6" class="m">Belum ada latihan.</td></tr>'}
+      return `<tr><td>${fd(s.tgl)}${s.jam ? `<div class="m" style="font-size:12px">🕒 ${E(s.jam)}</div>` : ''}</td><td><span class="m" style="font-size:12px">${E(s.jenis || 'Latihan Rutin')}</span></td><td>${E(S.unit[s.unit]?.nama || 'Semua Unit')}</td><td>${E(s.materi)}</td><td>${hadir}</td><td>${dinilai}</td><td><button class="b" onclick="sel='${s.id}';render()">Buka</button></td></tr>`;
+    }).join('') || '<tr><td colspan="7" class="m">Belum ada latihan.</td></tr>'}
   </table></div>`;
 }
 
@@ -400,26 +551,43 @@ async function addSesi() {
   if (!materi || !v('st')) return toast('Pilih materi atau isi keterangan');
   const jm1 = v('sj1'), jm2 = v('sj2');
   const jam = (jm1 && jm2) ? `${jm1} - ${jm2}` : (jm1 || '');
-  await save('sesi/s' + Date.now(), { tgl: v('st'), jam, unit: v('su'), materi, pelatih: S.staff[uid]?.nama || 'Pelatih' });
+  await save('sesi/s' + Date.now(), { tgl: v('st'), jam, jenis: v('sjenis') || 'Latihan Rutin', unit: v('su'), materi, pelatih: S.staff[uid]?.nama || 'Pelatih' });
+}
+
+async function absenSemuaHadir(sesiId) {
+  const s = S.sesi[sesiId];
+  if (!s) return;
+  const ms = muridList(false, false).filter(m => !s.unit || m.unit === s.unit);
+  const belum = ms.filter(m => !S.absen[sesiId + '_' + m.id]);
+  if (!belum.length) return toast('Semua anggota aktif sudah memiliki status absensi');
+  for (const m of belum) {
+    await API('set', { body: { path: `absen/${sesiId}_${m.id}`, data: { sesi: sesiId, uid: m.id, status: 'hadir' } } });
+  }
+  await load(true);
+  toast(`${belum.length} anggota ditandai Hadir`);
 }
 
 function vSesi() {
   const s = S.sesi[sel], ms = muridList(false, false).filter(m => !s.unit || m.unit === s.unit);
   const [defJ1, defJ2] = (s.jam || '00:00 - 00:00').split(' - ');
-  return `<div class="row"><button class="b" onclick="sel=null;render()">← Kembali</button><h2 style="margin:0">${fd(s.tgl)}</h2></div>
+  return `<div class="row" style="justify-content:space-between">
+    <div class="row" style="margin:0"><button class="b" onclick="sel=null;render()">← Kembali</button><h2 style="margin:0">${fd(s.tgl)}</h2></div>
+    <button class="b p" onclick="absenSemuaHadir('${sel}')">✅ Tandai Semua Hadir</button>
+  </div>
   <div class="card"><div class="row">
+    <select id="ejenis">${JENIS_SESI.map(j => `<option value="${E(j)}" ${(s.jenis || 'Latihan Rutin') === j ? 'selected' : ''}>${E(j)}</option>`).join('')}</select>
     <input id="et" type="date" value="${s.tgl}">
     <input id="ej1" type="time" value="${(defJ1 || '00:00').trim()}">
     <span class="m">s/d</span>
     <input id="ej2" type="time" value="${(defJ2 || '00:00').trim()}">
     <input id="em" value="${E(s.materi)}" style="flex:1">
-    <button class="b p" onclick="save('sesi/${sel}',{...S.sesi['${sel}'],tgl:v('et'),jam:v('ej1')+' - '+v('ej2'),materi:v('em').trim()})">Simpan</button>
+    <button class="b p" onclick="save('sesi/${sel}',{...S.sesi['${sel}'],jenis:v('ejenis'),tgl:v('et'),jam:v('ej1')+' - '+v('ej2'),materi:v('em').trim()})">Simpan</button>
     <button class="b d" onclick="if(confirm('Hapus latihan?')){const id=sel;sel=null;del('sesi/'+id)}">Hapus Latihan</button>
   </div></div>
   <div class="card tw"><table><tr><th>Nama</th><th>Sabuk</th><th>Absensi</th><th>Jam Absen</th><th>Rata-rata</th><th></th></tr>
     ${ms.map(m => {
       const ab = S.absen[sel + '_' + m.id], a = ab?.status || '';
-      return `<tr><td>${E(m.nama)}</td><td>${E(sabukNama(m.sabuk))}</td><td><select onchange="this.value?save('absen/${sel}_${m.id}',{sesi:'${sel}',uid:'${m.id}',status:this.value}):del('absen/${sel}_${m.id}')"><option value="">Belum absen</option>${['hadir', 'izin', 'sakit', 'alpha'].map(k => `<option value="${k}" ${a === k ? 'selected' : ''}>${cap(k)}</option>`).join('')}</select></td><td class="m">${ab?.waktu ? ab.waktu.slice(11, 16) : '-'}</td><td>${f(dAvg(S.nilai[sel + '_' + m.id]))}</td><td><button class="b" onclick="nForm('${m.id}')">Nilai</button></td></tr>`;
+      return `<tr><td>${E(m.nama)}</td><td>${E(sabukNama(m.sabuk))}</td><td><select onchange="this.value?save('absen/${sel}_${m.id}',{sesi:'${sel}',uid:'${m.id}',status:this.value}):del('absen/${sel}_${m.id}')"><option value="">Belum absen</option>${STATUS_ABSEN.map(k => `<option value="${k}" ${a === k ? 'selected' : ''}>${cap(k)}</option>`).join('')}</select></td><td class="m">${ab?.waktu ? ab.waktu.slice(11, 16) : '-'}</td><td>${f(dAvg(S.nilai[sel + '_' + m.id]))}</td><td><button class="b" onclick="nForm('${m.id}')">Nilai</button></td></tr>`;
     }).join('') || '<tr><td colspan="6" class="m">Belum ada anggota aktif.</td></tr>'}
   </table></div>`;
 }
@@ -467,7 +635,7 @@ function rptHTML(u, p) {
       <div style="flex-shrink:0;padding-top:4px">${fotoBox}</div>
     </div>
     <div style="width:100%;overflow-x:auto">
-      <table style="font-size:${isMob ? 11.5 : 14}px"><tr><th>Total</th><th>Hadir</th><th>Izin</th><th>Sakit</th><th>Alpha</th><th>Kehadiran</th></tr><tr><td>${r.tot}</td><td>${r.c.hadir}</td><td>${r.c.izin}</td><td>${r.c.sakit}</td><td>${r.c.alpha}</td><td>${f(r.pct)}%</td></tr></table>
+      <table style="font-size:${isMob ? 11.5 : 14}px"><tr><th>Total</th><th>Hadir</th><th>Terlambat</th><th>Izin</th><th>Sakit</th><th>Alpha</th><th>Kehadiran</th></tr><tr><td>${r.tot}</td><td>${r.c.hadir}</td><td>${r.c.terlambat}</td><td>${r.c.izin}</td><td>${r.c.sakit}</td><td>${r.c.alpha}</td><td>${f(r.pct)}%</td></tr></table>
     </div>
     <div style="width:100%;overflow-x:auto">
       <table style="font-size:${isMob ? 12 : 14}px"><tr><th>Materi</th><th>Jumlah penilaian</th><th>Rata-rata</th></tr>${r.mats.map(x => `<tr><td>${E(x.m)}</td><td>${x.n}</td><td>${f(x.r)}</td></tr>`).join('') || '<tr><td colspan="3">Belum ada nilai pada periode ini</td></tr>'}<tr><th colspan="2">Rata-rata keseluruhan</th><th>${f(r.all)}</th></tr></table>
@@ -479,9 +647,67 @@ function rptHTML(u, p) {
 function rekapHTML(p) {
   const ms = muridList(true, true);
   return `<div class="rpt"><img class="lg" src="${site().logo}"><h2>${E(site().nama)}</h2><p class="m">Rekap Penilaian Anggota · Periode ${fm(p)}</p>
-    <table><tr><th>No</th><th>Nama</th><th>Sabuk</th><th>Hadir</th><th>Izin</th><th>Sakit</th><th>Alpha</th><th>Kehadiran</th><th>Rata-rata</th></tr>
-      ${ms.map((m, i) => { const r = rap(m.id, p); return `<tr><td>${i + 1}</td><td>${E(m.nama)}</td><td>${E(sabukNama(m.sabuk))}</td><td>${r.c.hadir}</td><td>${r.c.izin}</td><td>${r.c.sakit}</td><td>${r.c.alpha}</td><td>${f(r.pct)}%</td><td>${f(r.all)}</td></tr>`; }).join('')}
+    <table><tr><th>No</th><th>Nama</th><th>Sabuk</th><th>Hadir</th><th>Terlambat</th><th>Izin</th><th>Sakit</th><th>Alpha</th><th>Kehadiran</th><th>Rata-rata</th></tr>
+      ${ms.map((m, i) => { const r = rap(m.id, p); return `<tr><td>${i + 1}</td><td>${E(m.nama)}</td><td>${E(sabukNama(m.sabuk))}</td><td>${r.c.hadir}</td><td>${r.c.terlambat}</td><td>${r.c.izin}</td><td>${r.c.sakit}</td><td>${r.c.alpha}</td><td>${f(r.pct)}%</td><td>${f(r.all)}</td></tr>`; }).join('')}
     </table></div>`;
+}
+
+function uktHTML() {
+  const bulan = Number(R.uktBulan) || 3;
+  const minPct = Number(R.uktMin) || 75;
+  const ms = muridList(false, true).map(m => {
+    const r = rapPeriode(m.id, R.p, bulan);
+    const layak = r.tot > 0 && r.pct >= minPct;
+    const peringatan = r.tot > 0 && (r.pct < 50 || r.c.alpha >= 3);
+    return { m, r, layak, peringatan };
+  }).filter(x => {
+    if (R.uktFilter === 'layak') return x.layak;
+    if (R.uktFilter === 'warn') return !x.layak;
+    return true;
+  });
+
+  return `<div class="rpt"><img class="lg" src="${site().logo}"><h2>${E(site().nama)}</h2>
+    <p class="m">Evaluasi Kelayakan Ujian Kenaikan Tingkat (UKT) · ${bulan} Bulan Terakhir (s/d ${fm(R.p)}) · Syarat Minimal ${minPct}%</p>
+    <table><tr><th>No</th><th>Nama</th><th>Sabuk</th><th>Unit</th><th>Sesi</th><th>Hadir</th><th>Telat</th><th>Alpha</th><th>Kehadiran</th><th>Rata Nilai</th><th>Status UKT</th></tr>
+      ${ms.map(({ m, r, layak, peringatan }, i) => {
+        const badge = layak
+          ? `<span style="padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;background:rgba(74,222,128,.16);color:#16a34a;border:1px solid rgba(22,163,74,.35)">✅ Layak UKT</span>`
+          : peringatan
+            ? `<span style="padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;background:rgba(248,113,113,.16);color:#dc2626;border:1px solid rgba(220,38,38,.35)">⚠️ Sering Absen</span>`
+            : `<span style="padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;background:rgba(250,204,21,.16);color:#ca8a04;border:1px solid rgba(202,138,4,.35)">Belum Cukup</span>`;
+        return `<tr><td>${i + 1}</td><td>${E(m.nama)}</td><td>${E(sabukNama(m.sabuk))}</td><td>${E(S.unit[m.unit]?.nama || '-')}</td><td>${r.tot}</td><td>${r.c.hadir}</td><td>${r.c.terlambat}</td><td>${r.c.alpha}</td><td><b>${f(r.pct)}%</b></td><td>${f(r.all)}</td><td>${badge}</td></tr>`;
+      }).join('') || '<tr><td colspan="11" class="m">Tidak ada data anggota sesuai filter.</td></tr>'}
+    </table></div>`;
+}
+
+function exportRekapCSV() {
+  const isUkt = R.mode === 'ukt';
+  const bulan = Number(R.uktBulan) || 3;
+  const minPct = Number(R.uktMin) || 75;
+  const ms = isUkt ? muridList(false, true) : muridList(true, true);
+  const rows = [];
+
+  if (isUkt) {
+    rows.push(['No', 'No Anggota', 'Nama', 'Sabuk', 'Unit', 'Total Sesi', 'Hadir', 'Terlambat', 'Izin', 'Sakit', 'Alpha', 'Persentase Kehadiran', 'Rata-rata Nilai', 'Status UKT']);
+    ms.forEach((m, i) => {
+      const r = rapPeriode(m.id, R.p, bulan);
+      const layak = r.tot > 0 && r.pct >= minPct;
+      rows.push([i + 1, m.noAnggota || '-', m.nama, sabukNama(m.sabuk), unitLabel(m.unit), r.tot, r.c.hadir, r.c.terlambat, r.c.izin, r.c.sakit, r.c.alpha, `${Math.round(r.pct)}%`, r.all != null ? r.all.toFixed(1) : '-', layak ? 'Layak UKT' : 'Belum Memenuhi Syarat']);
+    });
+  } else {
+    rows.push(['No', 'No Anggota', 'Nama', 'Sabuk', 'Unit', 'Total Sesi', 'Hadir', 'Terlambat', 'Izin', 'Sakit', 'Alpha', 'Persentase Kehadiran', 'Rata-rata Nilai']);
+    ms.forEach((m, i) => {
+      const r = rap(m.id, R.p);
+      rows.push([i + 1, m.noAnggota || '-', m.nama, sabukNama(m.sabuk), unitLabel(m.unit), r.tot, r.c.hadir, r.c.terlambat, r.c.izin, r.c.sakit, r.c.alpha, r.pct != null ? `${Math.round(r.pct)}%` : '-', r.all != null ? r.all.toFixed(1) : '-']);
+    });
+  }
+
+  const csv = '\uFEFF' + rows.map(r => r.map(x => `"${String(x ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+  a.download = isUkt ? `rekap-kelayakan-ukt-${bulan}bln-${R.p}.csv` : `rekap-absensi-sbti-${R.p}.csv`;
+  a.click();
+  toast('File CSV berhasil diunduh');
 }
 
 function vRaport() {
@@ -499,25 +725,41 @@ function vRaport() {
   const pelatihAktif = R.pelatih || (role === 'pelatih' && S.staff?.[uid]?.nama) || pelatihSesi || daftarPelatih[0] || '';
   if (!R.pelatih && pelatihAktif) R.pelatih = pelatihAktif;
 
-  return `<h2>Raport Bulanan</h2>${staff ? filterBarHTML() : ''}
+  return `<h2>Raport & Kelayakan UKT</h2>${staff ? filterBarHTML() : ''}
   <div class="row np"><input type="month" value="${R.p}" onchange="R.p=this.value||R.p;render()">
     ${staff
       ? `<select onchange="R.mode=this.value;render()">
            <option value="ind" ${R.mode === 'ind' ? 'selected' : ''}>Raport individu</option>
            <option value="all" ${R.mode === 'all' ? 'selected' : ''}>Rekap seluruh anggota</option>
+           <option value="ukt" ${R.mode === 'ukt' ? 'selected' : ''}>Filter Kelayakan UKT</option>
          </select>
          ${R.mode === 'ind' ? `<select onchange="R.u=this.value;render()">
            <option value="">-- Pilih Nama Anggota --</option>
            ${ms.map(m => `<option value="${m.id}" ${m.id === R.u ? 'selected' : ''}>${E(m.nama)}</option>`).join('')}
          </select>` : ''}
-         <button class="b p" onclick="window.print()">Cetak Raport</button>
-         <button class="b" onclick="toast('Pilih Simpan sebagai PDF pada dialog cetak');window.print()">Download PDF</button>`
+         ${R.mode === 'ukt' ? `
+           <select onchange="R.uktBulan=+this.value;render()" title="Rentang Evaluasi">
+             <option value="3" ${R.uktBulan === 3 ? 'selected' : ''}>3 Bulan Terakhir</option>
+             <option value="6" ${R.uktBulan === 6 ? 'selected' : ''}>6 Bulan Terakhir</option>
+           </select>
+           <select onchange="R.uktMin=+this.value;render()" title="Syarat Minimal Kehadiran">
+             <option value="70" ${R.uktMin === 70 ? 'selected' : ''}>Min. 70% Hadir</option>
+             <option value="75" ${R.uktMin === 75 ? 'selected' : ''}>Min. 75% Hadir</option>
+             <option value="80" ${R.uktMin === 80 ? 'selected' : ''}>Min. 80% Hadir</option>
+           </select>
+           <select onchange="R.uktFilter=this.value;render()">
+             <option value="all" ${R.uktFilter === 'all' ? 'selected' : ''}>Semua Anggota</option>
+             <option value="layak" ${R.uktFilter === 'layak' ? 'selected' : ''}>Layak UKT Saja</option>
+             <option value="warn" ${R.uktFilter === 'warn' ? 'selected' : ''}>Belum Cukup / Sering Absen</option>
+           </select>` : ''}
+         <button class="b p" onclick="window.print()">Cetak / PDF</button>
+         ${R.mode !== 'ind' ? `<button class="b" onclick="exportRekapCSV()">📊 Export CSV</button>` : ''}`
       : `<label class="b" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">📷 Upload Foto Raport<input type="file" accept="image/*" style="display:none" onchange="uploadMyFoto(this.files[0])"></label>`}
     ${R.mode === 'ind' ? `<select title="Pilih Nama Pelatih" onchange="R.pelatih=this.value;render()">
       <option value="">-- Pilih Pelatih --</option>
       ${daftarPelatih.map(nm => `<option value="${E(nm)}" ${nm === pelatihAktif ? 'selected' : ''}>${E(nm)}</option>`).join('')}
     </select>` : ''}
-  </div>${R.mode === 'all' && staff ? rekapHTML(R.p) : R.u ? rptHTML(R.u, R.p) : '<div class="card">Silakan pilih nama anggota terlebih dahulu pada dropdown di atas.</div>'}`;
+  </div>${R.mode === 'ukt' && staff ? uktHTML() : R.mode === 'all' && staff ? rekapHTML(R.p) : R.u ? rptHTML(R.u, R.p) : '<div class="card">Silakan pilih nama anggota terlebih dahulu pada dropdown di atas.</div>'}`;
 }
 
 async function uploadMyFoto(fl) {
@@ -668,13 +910,13 @@ function vAbsen() {
             <div style="opacity:.8">${E(jSelesai || '--:--')}</div>
           </div>
           <div class="card" style="flex:1;margin:0;padding:16px">
-            <div style="font-size:16px;font-weight:700;margin-bottom:8px">${E(s.materi)}</div>
+            <div style="font-size:16px;font-weight:700;margin-bottom:8px">${E(s.materi)} ${s.jenis ? `<span class="m" style="font-size:12px;font-weight:500">· ${E(s.jenis)}</span>` : ''}</div>
             <div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--l);font-size:12.5px;margin-bottom:10px">
               📍 ${E(unitNama)}
             </div>
             <div class="m" style="font-size:13px;margin-bottom:10px">${E(s.pelatih || 'Pelatih SBTI')}</div>
             ${isToday
-              ? `<div class="btns" style="margin-top:4px">${['hadir', 'izin', 'sakit'].map(k => `<button class="b ${a === k ? 'on' : ''}" onclick="save('absen/${s.id}_${uid}',{sesi:'${s.id}',uid:'${uid}',status:'${k}'})">${cap(k)}</button>`).join('')}</div>`
+              ? `<div class="btns" style="margin-top:4px">${['hadir', 'terlambat', 'izin', 'sakit'].map(k => `<button class="b ${a === k ? 'on' : ''}" onclick="save('absen/${s.id}_${uid}',{sesi:'${s.id}',uid:'${uid}',status:'${k}'})">${cap(k)}</button>`).join('')}</div>`
               : `<div class="m" style="font-size:12px">Absensi mandiri hanya dibuka pada hari latihan berlangsung.</div>`}
             ${a ? `<div style="margin-top:10px;color:#4ade80;font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:6px">✅ Absen Diterima (${cap(a)})</div>` : ''}
           </div>
@@ -703,7 +945,7 @@ function vAbsen() {
 function vMateri() {
   const me = S.murid[uid] || {};
   const ss = Object.entries(S.sesi || {}).map(([id, s]) => ({ id, ...s })).filter(s => !s.unit || s.unit === me.unit).sort((a, b) => b.tgl.localeCompare(a.tgl));
-  return `<h2>Materi Latihan</h2><div class="card">${ss.map(s => `<p style="border-bottom:1px solid var(--l);padding-bottom:8px"><b>${E(s.materi)}</b><br><span class="m">${fd(s.tgl)}${s.jam ? ` · 🕒 ${E(s.jam)}` : ''}</span></p>`).join('') || '<p class="m">Belum ada materi latihan.</p>'}</div>`;
+  return `<h2>Materi Latihan</h2><div class="card">${ss.map(s => `<p style="border-bottom:1px solid var(--l);padding-bottom:8px"><b>${E(s.materi)}</b> ${s.jenis ? `<span class="m" style="font-size:12px">[${E(s.jenis)}]</span>` : ''}<br><span class="m">${fd(s.tgl)}${s.jam ? ` · 🕒 ${E(s.jam)}` : ''}</span></p>`).join('') || '<p class="m">Belum ada materi latihan.</p>'}</div>`;
 }
 
 function vAtur() {
@@ -739,7 +981,7 @@ function vProfil() {
   const isMurid = role === 'murid';
   const u = isMurid ? (S.murid[uid] || {}) : (S.staff[uid] || {});
   const subText = isMurid
-    ? `${E(u.telp || u.noAnggota || '-')} · Sabuk ${E(sabukNama(u.sabuk))}`
+    ? `${E(u.telp || u.noAnggota || '-')} · Sabuk ${E(sabukNama(u.sabuk))} (${hitungUsia(u.tglLahir)})`
     : `${E(u.telp || 'Pelatih SBTI')}${u.wilayah && S.wilayah[u.wilayah] ? ' · ' + E(S.wilayah[u.wilayah].nama) : ''}`;
   const avatar = u.foto
     ? `<img src="${u.foto}" style="width:76px;height:76px;border-radius:50%;object-fit:cover;object-position:center 20%;border:2.5px solid #46b0f8;display:block">`
@@ -775,6 +1017,16 @@ function vProfil() {
       </div>
       <span class="m" style="font-size:18px">›</span>
     </div>
+    ${isMurid ? `<div onclick="openSabukHistory('${uid}')" style="display:flex;align-items:center;justify-content:space-between;padding:16px 18px;cursor:pointer;border-bottom:1px solid var(--l)">
+      <div style="display:flex;align-items:center;gap:14px">
+        <span style="width:36px;height:36px;border-radius:10px;background:rgba(70,176,248,.14);color:#46b0f8;display:flex;align-items:center;justify-content:center;font-size:18px">🥋</span>
+        <div>
+          <div style="font-weight:600;font-size:15px">Riwayat Kenaikan Sabuk</div>
+          <div class="m" style="font-size:12px;margin-top:2px">Catatan perjalanan tingkatan sabuk Anda</div>
+        </div>
+      </div>
+      <span class="m" style="font-size:18px">›</span>
+    </div>` : ''}
     <div onclick="openAccountSettings()" style="display:flex;align-items:center;justify-content:space-between;padding:16px 18px;cursor:pointer">
       <div style="display:flex;align-items:center;gap:14px">
         <span style="width:36px;height:36px;border-radius:10px;background:rgba(70,176,248,.14);color:#46b0f8;display:flex;align-items:center;justify-content:center;font-size:18px">⚙️</span>
@@ -1023,13 +1275,17 @@ function openInfoProfile() {
       <input value="${E(sabukNama(m.sabuk))}" disabled style="opacity:.7">
       <label class="m">Unit Latihan</label>
       <input value="${E(unitLabel(m.unit))}" disabled style="opacity:.7">
+      <label class="m">Tanggal Lahir (${hitungUsia(m.tglLahir)})</label>
+      <input id="ip_lahir" type="date" value="${E(m.tglLahir || '')}">
       <label class="m">Jenis Kelamin</label>
       <select id="ip_jk" style="width:100%;margin-bottom:8px">
         <option value="Laki-laki" ${m.jk === 'Perempuan' ? '' : 'selected'}>Laki-laki</option>
         <option value="Perempuan" ${m.jk === 'Perempuan' ? 'selected' : ''}>Perempuan</option>
       </select>
-      <label class="m">Nomor Telepon</label>
+      <label class="m">Nomor Telepon Siswa</label>
       <input id="ip_telp" value="${E(m.telp)}">
+      <label class="m">Kontak Darurat / Orang Tua</label>
+      <input id="ip_dar" value="${E(m.kontakDarurat || '')}">
       <div class="btns">
         <button class="b p" onclick="saveInfoProfile()">Simpan</button>
         <button class="b" onclick="modal('')">Tutup</button>
@@ -1057,7 +1313,7 @@ async function saveInfoProfile() {
   const nama = v('ip_nama').trim();
   if (!nama) return toast('Nama lengkap wajib diisi');
   if (role === 'murid') {
-    await save('murid/' + uid, { nama, jk: v('ip_jk'), telp: v('ip_telp').trim() });
+    await save('murid/' + uid, { nama, tglLahir: v('ip_lahir'), jk: v('ip_jk'), telp: v('ip_telp').trim(), kontakDarurat: v('ip_dar').trim() });
   } else {
     await save('staff/' + uid, { nama, telp: v('ip_telp').trim(), wilayah: v('ip_wil') });
   }
@@ -1150,7 +1406,9 @@ async function daftar() {
   const fields = [
     ['rn', 'Nama lengkap wajib diisi!'],
     ['rj', 'Jenis kelamin wajib dipilih!'],
-    ['rt', 'Nomor telepon wajib diisi!'],
+    ['rl', 'Tanggal lahir wajib diisi!'],
+    ['rt', 'Nomor telepon siswa wajib diisi!'],
+    ['rd', 'Nomor kontak darurat / orang tua wajib diisi!'],
     ['rw', 'Wilayah wajib diisi!'],
     ['rc', 'Cabang wajib diisi!'],
     ['ru', 'Unit latihan wajib diisi!'],
@@ -1169,7 +1427,9 @@ async function daftar() {
       body: {
         nama: v('rn').trim(),
         jk: v('rj').trim(),
+        tglLahir: v('rl').trim(),
         telp: v('rt').trim(),
+        kontakDarurat: v('rd').trim(),
         wilayah: v('rw').trim(),
         cabang: v('rc').trim(),
         unit: v('ru').trim(),
