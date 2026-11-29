@@ -368,17 +368,6 @@ async function mSave(id) {
   modal('');
 }
 
-function jamOptions(def) {
-  const opts = [];
-  for (let h = 5; h <= 22; h++) {
-    for (const m of ['00', '30']) {
-      const t = String(h).padStart(2, '0') + ':' + m;
-      opts.push(`<option value="${t}" ${t === def ? 'selected' : ''}>${t}</option>`);
-    }
-  }
-  return opts.join('');
-}
-
 function vLatihan() {
   if (sel && S.sesi[sel]) return vSesi();
   const us = listUnit(F.c, F.w), kats = ['Fisik', 'Kelincahan', 'Kekuatan', 'Jurus'];
@@ -388,9 +377,9 @@ function vLatihan() {
       <select id="su"><option value="">Pilih unit latihan</option>${us.map(u => `<option value="${u.id}" ${F.u === u.id ? 'selected' : ''}>${E(unitLabel(u.id))}</option>`).join('')}</select>
       <input id="st" type="date" value="${today()}">
       <div style="display:inline-flex;align-items:center;gap:6px">
-        <select id="sj1" title="Jam Mulai Latihan">${jamOptions('07:00')}</select>
+        <input id="sj1" type="time" value="00:00" title="Jam Mulai Latihan">
         <span class="m">s/d</span>
-        <select id="sj2" title="Jam Selesai Latihan">${jamOptions('10:00')}</select>
+        <input id="sj2" type="time" value="00:00" title="Jam Selesai Latihan">
       </div>
     </div>
     <div class="row">${kats.map((k, idx) => `<label style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--l);border-radius:8px;cursor:pointer;background:var(--c)"><input type="checkbox" name="skat" value="${k}" ${idx === 0 ? 'checked' : ''} style="margin:0"><span>${KAT_ICONS[k]} ${k}</span></label>`).join('')}</div>
@@ -416,13 +405,13 @@ async function addSesi() {
 
 function vSesi() {
   const s = S.sesi[sel], ms = muridList(false, false).filter(m => !s.unit || m.unit === s.unit);
-  const [defJ1, defJ2] = (s.jam || '07:00 - 10:00').split(' - ');
+  const [defJ1, defJ2] = (s.jam || '00:00 - 00:00').split(' - ');
   return `<div class="row"><button class="b" onclick="sel=null;render()">← Kembali</button><h2 style="margin:0">${fd(s.tgl)}</h2></div>
   <div class="card"><div class="row">
     <input id="et" type="date" value="${s.tgl}">
-    <select id="ej1">${jamOptions((defJ1 || '07:00').trim())}</select>
+    <input id="ej1" type="time" value="${(defJ1 || '00:00').trim()}">
     <span class="m">s/d</span>
-    <select id="ej2">${jamOptions((defJ2 || '10:00').trim())}</select>
+    <input id="ej2" type="time" value="${(defJ2 || '00:00').trim()}">
     <input id="em" value="${E(s.materi)}" style="flex:1">
     <button class="b p" onclick="save('sesi/${sel}',{...S.sesi['${sel}'],tgl:v('et'),jam:v('ej1')+' - '+v('ej2'),materi:v('em').trim()})">Simpan</button>
     <button class="b d" onclick="if(confirm('Hapus latihan?')){const id=sel;sel=null;del('sesi/'+id)}">Hapus Latihan</button>
