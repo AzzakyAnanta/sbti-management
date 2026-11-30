@@ -2,6 +2,8 @@ const $ = s => document.querySelector(s),
   v = i => ($('#' + i) || {}).value ?? '',
   E = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+const IS_PELATIH_PORTAL = document.documentElement.dataset.portal === 'pelatih' || location.pathname === '/pelatih';
+
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const fd = t => t ? new Date(t + 'T00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : '-';
 const fdShort = t => t ? new Date(t + 'T00:00').toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }) : '-';
@@ -210,7 +212,7 @@ function rapPeriode(u, endYm, jumlahBulan = 3) {
   };
 }
 
-let entered = false, tab = 'murid', mode = 'login', SHOW_CODE = false;
+let entered = false, tab = IS_PELATIH_PORTAL ? 'pelatih' : 'murid', mode = 'login', SHOW_CODE = false;
 const LOGO = 'logo.png';
 const site = () => {
   const o = S.cfg?.main?.site || PUB.site || {};
@@ -270,7 +272,7 @@ function onRegCabangChange() {
 function authHTML() {
   const s = site();
   let c = '';
-  if (tab === 'murid') {
+  if (!IS_PELATIH_PORTAL) {
     if (mode === 'daftar') {
       const ws = listWilayah(PUB);
       const selW = v('rw');
@@ -282,6 +284,7 @@ function authHTML() {
       const selU = v('ru');
 
       c = `
+        <h3 style="margin:0 0 12px;text-align:center">Pendaftaran Anggota Baru</h3>
         <input id="rn" placeholder="Nama lengkap *" value="${E(v('rn'))}" required>
         <select id="rj">
           <option value="Laki-laki" ${v('rj') === 'Perempuan' ? '' : 'selected'}>Laki-laki</option>
@@ -317,6 +320,7 @@ function authHTML() {
         <p class="m">Sudah punya akun? <a href="#" onclick="mode='login';render();return false">Masuk</a></p>`;
     } else {
       c = `
+        <h3 style="margin:0 0 12px;text-align:center">Masuk Portal Anggota</h3>
         <input id="ln" placeholder="Nama lengkap atau nomor anggota">
         <input id="lp" type="password" placeholder="Kata sandi">
         <button class="b p w" onclick="doLogin('murid',{nama:v('ln'),password:v('lp')})">Masuk</button>
@@ -325,7 +329,9 @@ function authHTML() {
   } else {
     if (mode === 'daftar') {
       c = `
+        <h3 style="margin:0 0 12px;text-align:center">Pendaftaran Pelatih</h3>
         <input id="rpn" placeholder="Nama lengkap pelatih *" value="${E(v('rpn'))}" required>
+        <input id="rpk" type="password" placeholder="Kode rahasia pelatih *" required>
         <input id="rpp" type="${SHOW_CODE ? 'text' : 'password'}" placeholder="Buat kata sandi sendiri *" required>
         <label class="m" style="display:flex;align-items:center;gap:6px;margin:4px 0 10px;cursor:pointer">
           <input type="checkbox" style="width:auto;margin:0" ${SHOW_CODE ? 'checked' : ''} onchange="SHOW_CODE=this.checked;render()"> Tampilkan kata sandi
@@ -334,6 +340,7 @@ function authHTML() {
         <p class="m">Sudah punya akun pelatih? <a href="#" onclick="mode='login';render();return false">Masuk</a></p>`;
     } else {
       c = `
+        <h3 style="margin:0 0 12px;text-align:center">Masuk Portal Pelatih</h3>
         <input id="pn" placeholder="Nama lengkap pelatih">
         <input id="pk" type="${SHOW_CODE ? 'text' : 'password'}" placeholder="Kata sandi pelatih">
         <label class="m" style="display:flex;align-items:center;gap:6px;margin:4px 0 10px;cursor:pointer">
@@ -347,7 +354,6 @@ function authHTML() {
   return `<div class="hero">
     <div class="side"><img class="lg2" src="${s.logo}"><h1>${E(s.nama)}</h1><p>${E(s.tag)}</p><p style="opacity:.9">${E(s.sambutan)}</p></div>
     <div class="box">
-      <div class="tabs">${['murid', 'pelatih'].map(x => `<a class="${tab === x ? 'on' : ''}" onclick="tab='${x}';mode='login';render()">${cap(x)}</a>`).join('')}</div>
       ${c}
     </div>
   </div>`;
@@ -981,6 +987,10 @@ function vMateri() {
 function vAtur() {
   const st = Object.entries(S.staff || {});
   return `<h2>Pengaturan</h2>
+  <div class="card"><h3 style="margin-top:0">Kode Rahasia Pendaftaran Pelatih</h3>
+    <p class="m" style="margin-top:0">Kode ini wajib dimasukkan saat pelatih baru mendaftar di portal <code>/pelatih</code> (minimal 3 karakter).</p>
+    <div class="row"><input id="kp" value="${E(S.cfg?.main?.kode || '1414')}" placeholder="Kode rahasia pelatih"><button class="b p" onclick="if(v('kp').trim().length<3)return toast('Kode minimal 3 karakter');save('cfg/main',{...(S.cfg.main||{}),kode:v('kp').trim()});toast('Kode rahasia pelatih diperbarui')">Simpan Kode</button></div>
+  </div>
   <div class="card"><h3 style="margin-top:0">Profil pelatih</h3><div class="row"><input id="nm" value="${E(S.staff[uid]?.nama || '')}"><button class="b p" onclick="save('staff/${uid}',{...S.staff['${uid}'],nama:v('nm').trim()});toast('Nama pelatih disimpan')">Simpan</button></div></div>
   <div class="card"><h3 style="margin-top:0">Daftar pelatih</h3>${st.map(([id, s]) => `<div class="row" style="justify-content:space-between">${E(s.nama)} <button class="b d" onclick="del('staff/${id}')">Hapus</button></div>`).join('') || '<p class="m">Belum ada pelatih.</p>'}</div>`;
 }
@@ -1430,7 +1440,17 @@ async function API(p, o = {}) {
 async function save(p, d) { try { await API('set', { body: { path: p, data: d } }); await load(); } catch (e) { toast(e.message); } }
 async function del(p) { try { await API('del', { body: { path: p } }); await load(); } catch (e) { toast(e.message); } }
 async function load(force) { try { const j = await API('data'), s = JSON.stringify(j.S); S = j.S; if (s !== last || force) { const a = document.activeElement, typing = a && $('#app').contains(a) && /INPUT|TEXTAREA|SELECT/.test(a.tagName); if (force || !typing) { last = s; render(); } } } catch (e) { if (e.code === 401) keluar(); } }
-async function begin(j) { TOKEN = j.token; localStorage.setItem('sbti_token', TOKEN); uid = j.uid; role = j.role; entered = true; view = ''; sel = null; await load(true); }
+async function begin(j) {
+  if (IS_PELATIH_PORTAL && j.role !== 'pelatih') {
+    localStorage.removeItem('sbti_token');
+    return toast('Akun murid silakan masuk melalui halaman utama anggota');
+  }
+  if (!IS_PELATIH_PORTAL && j.role === 'pelatih') {
+    localStorage.removeItem('sbti_token');
+    return toast('Akun pelatih silakan masuk melalui /pelatih');
+  }
+  TOKEN = j.token; localStorage.setItem('sbti_token', TOKEN); uid = j.uid; role = j.role; entered = true; view = ''; sel = null; await load(true);
+}
 async function doLogin(r, b) { try { await begin(await API('login', { body: { role: r, ...b } })); } catch (e) { toast(e.message); } }
 async function daftar() {
   const fields = [
@@ -1470,11 +1490,35 @@ async function daftar() {
     }));
   } catch (e) { toast(e.message); }
 }
-async function daftarPelatih() { try { await begin(await API('register', { body: { role: 'pelatih', nama: v('rpn'), password: v('rpp') } })); } catch (e) { toast(e.message); } }
+async function daftarPelatih() {
+  if (!v('rpn').trim()) return toast('Nama lengkap pelatih wajib diisi!');
+  if (!v('rpk').trim()) return toast('Kode rahasia pelatih wajib diisi!');
+  if (!v('rpp')) return toast('Kata sandi wajib diisi!');
+  try {
+    await begin(await API('register', {
+      body: {
+        role: 'pelatih',
+        nama: v('rpn').trim(),
+        kode: v('rpk').trim(),
+        password: v('rpp')
+      }
+    }));
+  } catch (e) { toast(e.message); }
+}
 
 (async () => {
   try { PUB = await API('public'); S.cfg = { main: { site: PUB.site } }; } catch (e) {}
-  if (TOKEN) { try { const m = await API('me'); uid = m.uid; role = m.role; entered = true; await load(true); return; } catch (e) { TOKEN = ''; localStorage.removeItem('sbti_token'); } }
+  if (TOKEN) {
+    try {
+      const m = await API('me');
+      if ((IS_PELATIH_PORTAL && m.role !== 'pelatih') || (!IS_PELATIH_PORTAL && m.role === 'pelatih')) {
+        TOKEN = '';
+        localStorage.removeItem('sbti_token');
+      } else {
+        uid = m.uid; role = m.role; entered = true; await load(true); return;
+      }
+    } catch (e) { TOKEN = ''; localStorage.removeItem('sbti_token'); }
+  }
   render();
 })();
 setInterval(() => { if (entered) load(); }, 10000);
