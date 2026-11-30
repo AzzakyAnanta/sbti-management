@@ -120,11 +120,11 @@ const matchUnitFilter = (uId) => {
   return true;
 };
 
-function filterBarHTML() {
+function filterBarHTML(extraCls = '') {
   const ws = listWilayah();
   const cs = listCabang(F.w);
   const us = listUnit(F.c, F.w);
-  return `<div class="card row" style="padding:10px 14px">
+  return `<div class="card row ${extraCls}" style="padding:10px 14px">
     <span class="m" style="font-weight:600">Filter:</span>
     <select onchange="F.w=this.value;F.c='';F.u='';render()">
       <option value="">Semua wilayah</option>
@@ -151,6 +151,22 @@ const muridList = (includeInactive = false, filtered = true) => Object.entries(S
   .map(([id, m]) => ({ id, ...m }))
   .filter(m => (includeInactive || isMuridAktif(m)) && (!filtered || matchUnitFilter(m.unit)))
   .sort((a, b) => a.nama.localeCompare(b.nama));
+
+function resolvePelatihMurid(u, p) {
+  const m = S.murid[u];
+  if (!m) return '-';
+  if (m.pelatihId) {
+    if (S.staff?.[m.pelatihId]?.nama) return S.staff[m.pelatihId].nama;
+    return m.pelatihId;
+  }
+  const nilaiMurid = Object.values(S.nilai || {}).find(n => n.uid === u && ym(S.sesi?.[n.sesi]?.tgl) === p && n.oleh)?.oleh;
+  const pelatihSesi = Object.values(S.sesi || {}).find(s => ym(s.tgl) === p && (!s.unit || s.unit === m.unit) && s.pelatih)?.pelatih;
+  const pelatihUnitLain = Object.values(S.sesi || {}).find(s => (!s.unit || s.unit === m.unit) && s.pelatih)?.pelatih;
+  const wId = S.cabang?.[S.unit?.[m.unit]?.cabang]?.wilayah || '';
+  const daftarStaff = Object.values(S.staff || {});
+  const pelatihWilayah = (wId && daftarStaff.find(st => st.wilayah === wId)?.nama) || daftarStaff[0]?.nama;
+  return (role === 'pelatih' ? S.staff[uid]?.nama : '') || nilaiMurid || pelatihSesi || pelatihUnitLain || pelatihWilayah || '-';
+}
 
 function rap(u, p) {
   const mUnit = S.murid[u]?.unit || '';
@@ -505,6 +521,7 @@ const modal = h => { const m = $('#modal'); m.innerHTML = h ? `<div class="card"
 
 function mForm(id) {
   const m = S.murid[id] || {}, allUnits = listUnit(), st = statusMurid(m);
+  const daftarPelatih = Object.values(S.staff || {}).map(x => x.nama).filter(Boolean);
   modal(`<h3 style="margin-top:0">${id ? 'Edit' : 'Tambah'} Anggota</h3>
     <input id="fn" placeholder="Nama lengkap" value="${E(m.nama)}">
     <input id="fo" placeholder="Nomor anggota" value="${E(m.noAnggota || 'SBTI-' + String(Object.keys(S.murid).length + 1).padStart(3, '0'))}">
@@ -517,6 +534,11 @@ function mForm(id) {
       <div style="flex:1"><label class="m" style="font-size:12px">Status Keaktifan</label><select id="fst" style="width:100%;margin:0"><option value="aktif" ${st === 'aktif' ? 'selected' : ''}>Aktif</option><option value="cuti" ${st === 'cuti' ? 'selected' : ''}>Cuti</option><option value="nonaktif" ${st === 'nonaktif' ? 'selected' : ''}>Nonaktif</option></select></div>
     </div>
     <select id="fu" style="width:100%;margin-bottom:8px"><option value="">-- Pilih Unit Latihan --</option>${allUnits.map(u => `<option value="${u.id}" ${m.unit === u.id ? 'selected' : ''}>${E(unitLabel(u.id))}</option>`).join('')}</select>
+    <label class="m" style="font-size:12px">Pelatih Penanggung Jawab Raport</label>
+    <select id="fpel" style="width:100%;margin-bottom:8px">
+      <option value="">-- Otomatis sesuai sesi / wilayah --</option>
+      ${daftarPelatih.map(nm => `<option value="${E(nm)}" ${m.pelatihId === nm ? 'selected' : ''}>${E(nm)}</option>`).join('')}
+    </select>
     <label class="m" style="font-size:12px">Tanggal Bergabung</label>
     <input id="fg" type="date" value="${m.tglGabung || today()}">
     <input id="ft" placeholder="Nomor telepon siswa" value="${E(m.telp)}">
@@ -547,6 +569,7 @@ async function mSave(id) {
     sabuk: sabukBaru,
     riwayatSabuk,
     unit: v('fu'),
+    pelatihId: v('fpel'),
     jk: v('fj'),
     tglLahir: v('flh'),
     tglGabung: v('fg'),
@@ -700,37 +723,34 @@ async function nSave(u) {
 
 function rptHTML(u, p) {
   const m = S.murid[u], r = rap(u, p);
-  const nilaiMurid = Object.values(S.nilai || {}).find(n => n.uid === u && ym(S.sesi?.[n.sesi]?.tgl) === p && n.oleh)?.oleh;
-  const pelatihSesi = Object.values(S.sesi || {}).find(s => ym(s.tgl) === p && (!s.unit || s.unit === m.unit) && s.pelatih)?.pelatih;
-  const pelatihUnitLain = Object.values(S.sesi || {}).find(s => (!s.unit || s.unit === m.unit) && s.pelatih)?.pelatih;
-  const wId = S.cabang?.[S.unit?.[m.unit]?.cabang]?.wilayah || '';
-  const daftarStaff = Object.values(S.staff || {});
-  const pelatihWilayah = (wId && daftarStaff.find(st => st.wilayah === wId)?.nama) || daftarStaff[0]?.nama;
-  const defaultPelatih = (role === 'pelatih' ? S.staff[uid]?.nama : '') || nilaiMurid || pelatihSesi || pelatihUnitLain || pelatihWilayah || '-';
-  const namaPelatih = R.pelatih || defaultPelatih;
+  const namaPelatih = resolvePelatihMurid(u, p);
   const isMob = window.innerWidth <= 640;
   const fw = isMob ? 84 : 112, fh = isMob ? 112 : 148;
   const fotoBox = m.foto
     ? `<img src="${m.foto}" alt="Foto ${E(m.nama)}" style="width:${fw}px;height:${fh}px;object-fit:cover;object-position:center 20%;border:1.5px solid #cbd5e1;border-radius:6px;display:block">`
     : `<div style="width:${fw}px;height:${fh}px;border:1.5px dashed #94a3b8;border-radius:6px;display:flex;align-items:center;justify-content:center;text-align:center;color:#64748b;font-size:11px;padding:4px;background:#f8fafc">Pas Foto<br>3x4</div>`;
-  return `<div class="rpt" style="overflow:hidden"><img class="lg" src="${site().logo}"><h2>${E(site().nama)}</h2><p class="m">Raport Penilaian Bulanan · Periode ${fm(p)}</p>
-    <div style="display:flex;gap:${isMob ? 12 : 36}px;align-items:flex-start;justify-content:space-between;max-width:760px;margin:0 auto 18px">
-      <table style="flex:1;min-width:0;max-width:560px;margin-bottom:0;font-size:${isMob ? 12.5 : 14}px">
-        <tr><td width="36%">Nama</td><td style="word-break:break-word"><b>${E(m.nama)}</b></td></tr>
-        <tr><td>No. Anggota</td><td>${E(m.noAnggota)}</td></tr>
-        <tr><td>Sabuk</td><td>${E(sabukNama(m.sabuk))}</td></tr>
-        <tr><td>Unit Latihan</td><td style="word-break:break-word">${E(unitLabel(m.unit))}</td></tr>
-        <tr><td>Nama Pelatih</td><td style="word-break:break-word">${E(namaPelatih)}</td></tr>
-      </table>
-      <div style="flex-shrink:0;padding-top:4px">${fotoBox}</div>
+  return `<div class="rpt" style="overflow:hidden;position:relative">
+    <img src="${site().logo}" alt="" aria-hidden="true" style="position:absolute;left:50%;top:54%;transform:translate(-50%,-50%);width:300px;max-width:68%;opacity:0.07;pointer-events:none;user-select:none;z-index:0">
+    <div style="position:relative;z-index:1">
+      <img class="lg" src="${site().logo}"><h2>${E(site().nama)}</h2><p class="m">Raport Penilaian Bulanan · Periode ${fm(p)}</p>
+      <div style="display:flex;gap:${isMob ? 12 : 36}px;align-items:flex-start;justify-content:space-between;max-width:760px;margin:0 auto 18px">
+        <table style="flex:1;min-width:0;max-width:560px;margin-bottom:0;font-size:${isMob ? 12.5 : 14}px">
+          <tr><td width="36%">Nama</td><td style="word-break:break-word"><b>${E(m.nama)}</b></td></tr>
+          <tr><td>No. Anggota</td><td>${E(m.noAnggota)}</td></tr>
+          <tr><td>Sabuk</td><td>${E(sabukNama(m.sabuk))}</td></tr>
+          <tr><td>Unit Latihan</td><td style="word-break:break-word">${E(unitLabel(m.unit))}</td></tr>
+          <tr><td>Nama Pelatih</td><td style="word-break:break-word">${E(namaPelatih)}</td></tr>
+        </table>
+        <div style="flex-shrink:0;padding-top:4px">${fotoBox}</div>
+      </div>
+      <div style="width:100%;overflow-x:auto">
+        <table style="font-size:${isMob ? 11.5 : 14}px"><tr><th>Total</th><th>Hadir</th><th>Terlambat</th><th>Izin</th><th>Sakit</th><th>Alpha</th><th>Kehadiran</th></tr><tr><td>${r.tot}</td><td>${r.c.hadir}</td><td>${r.c.terlambat}</td><td>${r.c.izin}</td><td>${r.c.sakit}</td><td>${r.c.alpha}</td><td>${f(r.pct)}%</td></tr></table>
+      </div>
+      <div style="width:100%;overflow-x:auto">
+        <table style="font-size:${isMob ? 12 : 14}px"><tr><th>Materi</th><th>Jumlah penilaian</th><th>Rata-rata</th></tr>${r.mats.map(x => `<tr><td>${E(x.m)}</td><td>${x.n}</td><td>${f(x.r)}</td></tr>`).join('') || '<tr><td colspan="3">Belum ada nilai pada periode ini</td></tr>'}<tr><th colspan="2">Rata-rata keseluruhan</th><th>${f(r.all)}</th></tr></table>
+      </div>
+      <b>Catatan pelatih</b>${r.cat.length ? r.cat.map(c => `<p style="margin:4px 0">${fd(c[0])} · ${E(c[1])}: ${E(c[2])}</p>`).join('') : '<p>-</p>'}
     </div>
-    <div style="width:100%;overflow-x:auto">
-      <table style="font-size:${isMob ? 11.5 : 14}px"><tr><th>Total</th><th>Hadir</th><th>Terlambat</th><th>Izin</th><th>Sakit</th><th>Alpha</th><th>Kehadiran</th></tr><tr><td>${r.tot}</td><td>${r.c.hadir}</td><td>${r.c.terlambat}</td><td>${r.c.izin}</td><td>${r.c.sakit}</td><td>${r.c.alpha}</td><td>${f(r.pct)}%</td></tr></table>
-    </div>
-    <div style="width:100%;overflow-x:auto">
-      <table style="font-size:${isMob ? 12 : 14}px"><tr><th>Materi</th><th>Jumlah penilaian</th><th>Rata-rata</th></tr>${r.mats.map(x => `<tr><td>${E(x.m)}</td><td>${x.n}</td><td>${f(x.r)}</td></tr>`).join('') || '<tr><td colspan="3">Belum ada nilai pada periode ini</td></tr>'}<tr><th colspan="2">Rata-rata keseluruhan</th><th>${f(r.all)}</th></tr></table>
-    </div>
-    <b>Catatan pelatih</b>${r.cat.length ? r.cat.map(c => `<p style="margin:4px 0">${fd(c[0])} · ${E(c[1])}: ${E(c[2])}</p>`).join('') : '<p>-</p>'}
   </div>`;
 }
 
@@ -800,6 +820,14 @@ function exportRekapCSV() {
   toast('File CSV berhasil diunduh');
 }
 
+async function setPelatihMurid(muridId, namaPelatih) {
+  if (!muridId) return;
+  const old = S.murid[muridId];
+  if (!old) return;
+  await save('murid/' + muridId, { ...old, pelatihId: namaPelatih });
+  toast(`Pelatih untuk ${old.nama} disimpan: ${namaPelatih || 'Otomatis'}`);
+}
+
 function vRaport() {
   const staff = role !== 'murid';
   const ms = staff ? muridList(true, true) : [S.murid[uid] ? { id: uid, ...S.murid[uid] } : null].filter(Boolean);
@@ -811,11 +839,9 @@ function vRaport() {
     ...Object.values(S.sesi || {}).map(x => x.pelatih).filter(Boolean)
   ])];
   const mAktif = S.murid[R.u];
-  const pelatihSesi = mAktif ? Object.values(S.sesi || {}).find(s => ym(s.tgl) === R.p && (!s.unit || s.unit === mAktif.unit) && s.pelatih)?.pelatih : '';
-  const pelatihAktif = R.pelatih || (role === 'pelatih' && S.staff?.[uid]?.nama) || pelatihSesi || daftarPelatih[0] || '';
-  if (!R.pelatih && pelatihAktif) R.pelatih = pelatihAktif;
+  const pelatihAktif = R.u ? resolvePelatihMurid(R.u, R.p) : '';
 
-  return `<h2>Raport & Kelayakan UKT</h2>${staff ? filterBarHTML() : ''}
+  return `<h2 class="np">Raport & Kelayakan UKT</h2>${staff ? filterBarHTML('np') : ''}
   <div class="row np"><input type="month" value="${R.p}" onchange="R.p=this.value||R.p;render()">
     ${staff
       ? `<select onchange="R.mode=this.value;render()">
@@ -826,6 +852,10 @@ function vRaport() {
          ${R.mode === 'ind' ? `<select onchange="R.u=this.value;render()">
            <option value="">-- Pilih Nama Anggota --</option>
            ${ms.map(m => `<option value="${m.id}" ${m.id === R.u ? 'selected' : ''}>${E(m.nama)}</option>`).join('')}
+         </select>` : ''}
+         ${R.mode === 'ind' && R.u ? `<select title="Tetapkan Pelatih untuk Anggota Ini" onchange="setPelatihMurid('${R.u}',this.value)">
+           <option value="">-- Pelatih Otomatis --</option>
+           ${daftarPelatih.map(nm => `<option value="${E(nm)}" ${(mAktif?.pelatihId || pelatihAktif) === nm ? 'selected' : ''}>${E(nm)}</option>`).join('')}
          </select>` : ''}
          ${R.mode === 'ukt' ? `
            <select onchange="R.uktBulan=+this.value;render()" title="Rentang Evaluasi">
@@ -845,10 +875,6 @@ function vRaport() {
          <button class="b p" onclick="window.print()">Cetak / PDF</button>
          ${R.mode !== 'ind' ? `<button class="b" onclick="exportRekapCSV()">📊 Export CSV</button>` : ''}`
       : `<label class="b" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">📷 Upload Foto Raport<input type="file" accept="image/*" style="display:none" onchange="uploadMyFoto(this.files[0])"></label>`}
-    ${R.mode === 'ind' ? `<select title="Pilih Nama Pelatih" onchange="R.pelatih=this.value;render()">
-      <option value="">-- Pilih Pelatih --</option>
-      ${daftarPelatih.map(nm => `<option value="${E(nm)}" ${nm === pelatihAktif ? 'selected' : ''}>${E(nm)}</option>`).join('')}
-    </select>` : ''}
   </div>${R.mode === 'ukt' && staff ? uktHTML() : R.mode === 'all' && staff ? rekapHTML(R.p) : R.u ? rptHTML(R.u, R.p) : '<div class="card">Silakan pilih nama anggota terlebih dahulu pada dropdown di atas.</div>'}`;
 }
 
