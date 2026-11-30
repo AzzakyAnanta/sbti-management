@@ -595,6 +595,23 @@ async function addSesi() {
   const jm1 = v('sj1'), jm2 = v('sj2');
   const jam = (jm1 && jm2) ? `${jm1} - ${jm2}` : (jm1 || '');
   await save('sesi/s' + Date.now(), { tgl: v('st'), jam, jenis: v('sjenis') || 'Latihan Rutin', unit: v('su'), materi, pelatih: S.staff[uid]?.nama || 'Pelatih' });
+  toast('Jadwal latihan ditambahkan');
+}
+
+async function saveSesi(id) {
+  const materi = v('em').trim();
+  const tgl = v('et');
+  if (!materi || !tgl) return toast('Tanggal dan materi latihan wajib diisi');
+  const jm1 = v('ej1') || '00:00';
+  const jm2 = v('ej2') || '00:00';
+  await save('sesi/' + id, {
+    ...S.sesi[id],
+    jenis: v('ejenis'),
+    tgl,
+    jam: `${jm1} - ${jm2}`,
+    materi
+  });
+  toast('Perubahan jadwal latihan disimpan');
 }
 
 async function absenSemuaHadir(sesiId) {
@@ -643,8 +660,8 @@ function vSesi() {
     <span class="m">s/d</span>
     <input id="ej2" type="time" value="${(defJ2 || '00:00').trim()}">
     <input id="em" value="${E(s.materi)}" style="flex:1">
-    <button class="b p" onclick="save('sesi/${sel}',{...S.sesi['${sel}'],jenis:v('ejenis'),tgl:v('et'),jam:v('ej1')+' - '+v('ej2'),materi:v('em').trim()})">Simpan</button>
-    <button class="b d" onclick="if(confirm('Hapus latihan?')){const id=sel;sel=null;del('sesi/'+id)}">Hapus Latihan</button>
+    <button type="button" class="b p" onclick="saveSesi('${sel}')">Simpan</button>
+    <button type="button" class="b d" onclick="if(confirm('Hapus latihan?')){const id=sel;sel=null;del('sesi/'+id)}">Hapus Latihan</button>
   </div></div>
   <div class="card tw"><table><tr><th>Nama</th><th>Sabuk</th><th>Status & Persetujuan Pelatih</th><th>Jam Absen</th><th>Rata-rata</th><th></th></tr>
     ${ms.map(m => {
