@@ -83,17 +83,23 @@ const kvSet = (k, v) => run('INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO U
 const kvDel = k => run('DELETE FROM kv WHERE k=?', k);
 
 /* ---------- migrasi kolom tambahan ---------- */
-try { db.exec('ALTER TABLE staff ADD COLUMN pass_hash TEXT'); } catch {}
-try { db.exec("ALTER TABLE staff ADD COLUMN telp TEXT NOT NULL DEFAULT ''"); } catch {}
-try { db.exec("ALTER TABLE staff ADD COLUMN foto TEXT NOT NULL DEFAULT ''"); } catch {}
-try { db.exec("ALTER TABLE sesi ADD COLUMN jam TEXT NOT NULL DEFAULT ''"); } catch {}
-try { db.exec("ALTER TABLE sesi ADD COLUMN jenis TEXT NOT NULL DEFAULT 'Latihan Rutin'"); } catch {}
-try { db.exec("ALTER TABLE murid ADD COLUMN tgl_lahir TEXT NOT NULL DEFAULT ''"); } catch {}
-try { db.exec("ALTER TABLE murid ADD COLUMN kontak_darurat TEXT NOT NULL DEFAULT ''"); } catch {}
-try { db.exec("ALTER TABLE murid ADD COLUMN status TEXT NOT NULL DEFAULT 'aktif'"); } catch {}
-try { db.exec("ALTER TABLE murid ADD COLUMN pelatih_id TEXT NOT NULL DEFAULT ''"); } catch {}
-try { db.exec("ALTER TABLE sabuk_riwayat ADD COLUMN ket TEXT NOT NULL DEFAULT ''"); } catch {}
-try { db.exec("ALTER TABLE absen ADD COLUMN verified INTEGER NOT NULL DEFAULT 1"); } catch {}
+const ensureCol = (table, col, def) => {
+  const cols = all(`PRAGMA table_info(${table})`).map(c => c.name);
+  if (!cols.includes(col)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+  }
+};
+ensureCol('staff', 'pass_hash', 'TEXT');
+ensureCol('staff', 'telp', "TEXT NOT NULL DEFAULT ''");
+ensureCol('staff', 'foto', "TEXT NOT NULL DEFAULT ''");
+ensureCol('sesi', 'jam', "TEXT NOT NULL DEFAULT ''");
+ensureCol('sesi', 'jenis', "TEXT NOT NULL DEFAULT 'Latihan Rutin'");
+ensureCol('murid', 'tgl_lahir', "TEXT NOT NULL DEFAULT ''");
+ensureCol('murid', 'kontak_darurat', "TEXT NOT NULL DEFAULT ''");
+ensureCol('murid', 'status', "TEXT NOT NULL DEFAULT 'aktif'");
+ensureCol('murid', 'pelatih_id', "TEXT NOT NULL DEFAULT ''");
+ensureCol('sabuk_riwayat', 'ket', "TEXT NOT NULL DEFAULT ''");
+ensureCol('absen', 'verified', 'INTEGER NOT NULL DEFAULT 1');
 if (!kvGet('kode')) kvSet('kode', DEFAULT_KODE_PELATIH);
 
 function struktur() {
@@ -125,7 +131,7 @@ function buildS(a) {
       noAnggota: r.no_anggota,
       jk: r.jk,
       tglLahir: r.tgl_lahir || '',
-      telp: r.telp,
+      telp: r.telp || '',
       kontakDarurat: r.kontak_darurat || '',
       tglGabung: r.tgl_gabung,
       aktif: st === 'aktif',
@@ -193,7 +199,8 @@ function saveMurid(id, d, { allowPw = true } = {}) {
   const tglLahir = d.tglLahir !== undefined ? (dateOk.test(d.tglLahir) ? d.tglLahir : '') : (ex?.tgl_lahir || '');
   const tgl = dateOk.test(d.tglGabung || '') ? d.tglGabung : (ex?.tgl_gabung || today());
   const telp = d.telp !== undefined ? str(d.telp, 30) : (ex?.telp || '');
-  const kontakDarurat = d.kontakDarurat !== undefined ? str(d.kontak_darurat, 60) : (ex?.kontak_darurat || '');
+  const rawDarurat = d.kontakDarurat !== undefined ? d.kontakDarurat : d.kontak_darurat;
+  const kontakDarurat = rawDarurat !== undefined ? str(rawDarurat, 60) : (ex?.kontak_darurat || '');
   const pelatihId = d.pelatihId !== undefined ? str(d.pelatihId, 100) : (ex?.pelatih_id ?? (kvGet('pelatihRaport') || ''));
   const pass = allowPw && typeof d.password === 'string' && d.password.length >= 1 ? hashPw(d.password) : (ex?.pass_hash ?? null);
   const no = str(d.noAnggota, 30) || ex?.no_anggota || nextNoAnggota();
@@ -236,7 +243,8 @@ const SET = {
       const jk = d.jk !== undefined ? (d.jk === 'Perempuan' ? 'Perempuan' : 'Laki-laki') : ex.jk;
       const tglLahir = d.tglLahir !== undefined ? (dateOk.test(d.tglLahir) ? d.tglLahir : '') : (ex.tgl_lahir || '');
       const telp = d.telp !== undefined ? str(d.telp, 30) : ex.telp;
-      const kontakDarurat = d.kontakDarurat !== undefined ? str(d.kontak_darurat, 60) : (ex.kontak_darurat || '');
+      const rawDarurat = d.kontakDarurat !== undefined ? d.kontakDarurat : d.kontak_darurat;
+      const kontakDarurat = rawDarurat !== undefined ? str(rawDarurat, 60) : (ex.kontak_darurat || '');
       const pelatihId = d.pelatihId !== undefined ? str(d.pelatihId, 100) : (ex.pelatih_id || '');
       const foto = typeof d.foto === 'string' && d.foto.length <= 400_000 ? d.foto : (ex.foto || '');
       const pass = typeof d.password === 'string' && d.password.length >= 1 ? hashPw(d.password) : ex.pass_hash;
@@ -434,7 +442,8 @@ const ROUTES = {
     }
     const nama = str(b.nama, 100), pw = String(b.password || '');
     const jk = str(b.jk, 20), tglLahir = str(b.tglLahir, 20);
-    const telp = str(b.telp, 30), kontakDarurat = str(b.kontakDarurat, 60);
+    const telp = str(b.telp, 30);
+    const kontakDarurat = str(b.kontakDarurat !== undefined ? b.kontakDarurat : b.kontak_darurat, 60);
     const wilayahNama = str(b.wilayah, 100), cabangNama = str(b.cabang, 100), unitNama = str(b.unit, 100);
     const sabuk = str(b.sabuk, 30), noAnggota = str(b.noAnggota, 30);
     if (!nama || !jk || !tglLahir || !telp || !kontakDarurat || !wilayahNama || !cabangNama || !unitNama || !sabuk || !noAnggota || !pw)
