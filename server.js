@@ -181,7 +181,7 @@ function saveMurid(id, d, { allowPw = true } = {}) {
   const tglLahir = d.tglLahir !== undefined ? (dateOk.test(d.tglLahir) ? d.tglLahir : '') : (ex?.tgl_lahir || '');
   const tgl = dateOk.test(d.tglGabung || '') ? d.tglGabung : (ex?.tgl_gabung || today());
   const telp = d.telp !== undefined ? str(d.telp, 30) : (ex?.telp || '');
-  const kontakDarurat = d.kontakDarurat !== undefined ? str(d.kontakDarurat, 60) : (ex?.kontak_darurat || '');
+  const kontakDarurat = d.kontakDarurat !== undefined ? str(d.kontak_darurat, 60) : (ex?.kontak_darurat || '');
   const pass = allowPw && typeof d.password === 'string' && d.password.length >= 1 ? hashPw(d.password) : (ex?.pass_hash ?? null);
   const no = str(d.noAnggota, 30) || ex?.no_anggota || nextNoAnggota();
 
@@ -381,13 +381,19 @@ const ROUTES = {
     throw bad('Peran tidak dikenali');
   },
 
-  'POST /api/register': (_req, b) => {
+  'POST /api/register': (req, b) => {
     if (b.role === 'pelatih') {
-      const nama = str(b.nama, 100), pw = String(b.password || '');
+      guard(req);
+      const nama = str(b.nama, 100), pw = String(b.password || ''), kode = str(b.kode, 64);
+      const validKode = String(kvGet('kode') || DEFAULT_KODE_PELATIH);
       if (!nama) throw bad('Nama lengkap pelatih wajib diisi');
+      if (!kode || kode !== validKode) {
+        failed(req);
+        throw new HttpError(403, 'Kode rahasia pelatih salah!');
+      }
       if (!pw) throw bad('Kata sandi wajib diisi');
       if (get('SELECT 1 AS x FROM staff WHERE LOWER(nama)=LOWER(?)', nama))
-        throw bad('Nama pelatih sudah terdaftar, silakan masuk di tab Masuk');
+        throw bad('Nama pelatih sudah terdaftar, silakan masuk');
       const id = 'p' + crypto.randomBytes(6).toString('hex');
       run('INSERT INTO staff(id,nama,pass_hash) VALUES(?,?,?)', id, nama, hashPw(pw));
       return sessionOut('pelatih', id);
@@ -555,7 +561,7 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
 };
-const ALLOWED_STATIC = new Set(['/index.html', '/app.js', '/style.css', '/logo.png']);
+const ALLOWED_STATIC = new Set(['/index.html', '/pelatih.html', '/app.js', '/style.css', '/logo.png']);
 
 function readBody(req) {
   return new Promise((res, rej) => {
@@ -606,7 +612,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  let p = url.pathname === '/' ? '/index.html' : url.pathname;
+  let p = url.pathname === '/' ? '/index.html' : (url.pathname === '/pelatih' ? '/pelatih.html' : url.pathname);
   if (!ALLOWED_STATIC.has(p)) { res.writeHead(404); res.end('Not found'); return; }
   const file = path.join(PUB, p);
   if (!file.startsWith(PUB)) { res.writeHead(403); res.end(); return; }
