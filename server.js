@@ -161,7 +161,10 @@ function buildS(a) {
 
   for (const r of all('SELECT * FROM materi ORDER BY urut,rowid')) S.materi[r.id] = { kategori: r.kategori, nama: r.nama };
 
-  const main = { site: kvGet('site') || {} };
+  const main = {
+    site: kvGet('site') || {},
+    pelatihRaport: kvGet('pelatihRaport') || '',
+  };
   if (staff) main.kode = kvGet('kode') || DEFAULT_KODE_PELATIH;
   S.cfg.main = main;
   return S;
@@ -352,6 +355,7 @@ const SET = {
         run('UPDATE sesi SET pelatih=? WHERE pelatih=?', nama, ex.nama);
         run('UPDATE nilai SET oleh=? WHERE oleh=?', nama, ex.nama);
         run('UPDATE murid SET pelatih_id=? WHERE pelatih_id=?', nama, ex.nama);
+        if (kvGet('pelatihRaport') === ex.nama) kvSet('pelatihRaport', nama);
       }
     });
   },
@@ -360,6 +364,7 @@ const SET = {
     need(a, 'pelatih');
     if (key !== 'main' || typeof d !== 'object' || !d) throw bad('Konfigurasi tidak valid');
     if (typeof d.kode === 'string' && d.kode.trim().length >= 3) kvSet('kode', d.kode.trim().slice(0, 64));
+    if (d.pelatihRaport !== undefined) kvSet('pelatihRaport', str(d.pelatihRaport, 100));
     if (d.site && typeof d.site === 'object') {
       const logo = typeof d.site.logo === 'string' && d.site.logo.length <= 400_000 ? d.site.logo : '';
       kvSet('site', {
@@ -535,18 +540,6 @@ const ROUTES = {
       for (const r of (b.kv || [])) run('INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', r.k, r.v);
     });
     return { ok: true };
-  },
-
-  'POST /api/set-pelatih-unit': (req, b) => {
-    need(auth(req), 'pelatih');
-    const unitId = str(b.unitId, 64);
-    const pelatihId = str(b.pelatihId, 100);
-    if (!unitId || !refs('unit', unitId)) throw bad('Unit latihan tidak ditemukan');
-    const members = all('SELECT id FROM murid WHERE unit_id=?', unitId);
-    tx(() => {
-      run('UPDATE murid SET pelatih_id=? WHERE unit_id=?', pelatihId, unitId);
-    });
-    return { ok: true, updated: members.length };
   },
 
   'POST /api/set': (req, b) => {
