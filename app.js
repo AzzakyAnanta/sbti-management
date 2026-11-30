@@ -824,11 +824,32 @@ async function setPelatihMurid(muridId, namaPelatih) {
   if (!muridId) return;
   const old = S.murid[muridId];
   if (!old) return;
+  R.pelatih = namaPelatih;
   S.murid[muridId] = { ...old, pelatihId: namaPelatih };
   render();
   await save('murid/' + muridId, { ...old, pelatihId: namaPelatih });
   await load(true);
   toast(`Nama pelatih raport diubah menjadi: ${namaPelatih || 'Otomatis'}`);
+}
+
+async function setPelatihUnit(unitId, namaPelatih) {
+  if (!unitId) return toast('Pilih unit latihan atau anggota terlebih dahulu');
+  const namaUnit = S.unit[unitId]?.nama || 'unit ini';
+  const labelPelatih = namaPelatih || 'Otomatis';
+  if (!confirm(`Terapkan nama pelatih "${labelPelatih}" ke SEMUA anggota di unit ${namaUnit}?`)) return;
+  try {
+    Object.keys(S.murid || {}).forEach(id => {
+      if (S.murid[id]?.unit === unitId) {
+        S.murid[id] = { ...S.murid[id], pelatihId: namaPelatih };
+      }
+    });
+    render();
+    const res = await API('set-pelatih-unit', { body: { unitId, pelatihId: namaPelatih } });
+    await load(true);
+    toast(`Pelatih "${labelPelatih}" diterapkan ke ${res.updated ?? ''} anggota unit ${namaUnit}`);
+  } catch (e) {
+    toast(e.message);
+  }
 }
 
 function vRaport() {
@@ -842,7 +863,9 @@ function vRaport() {
     ...Object.values(S.sesi || {}).map(x => x.pelatih).filter(Boolean)
   ])];
   const mAktif = S.murid[R.u];
-  const pelatihTersimpan = mAktif?.pelatihId || '';
+  const targetUnitId = F.u || mAktif?.unit || '';
+  const targetUnitNama = targetUnitId ? (S.unit[targetUnitId]?.nama || '') : '';
+  const pelatihTersimpan = mAktif ? (mAktif.pelatihId || '') : (R.pelatih || '');
 
   return `<h2 class="np">Raport & Kelayakan UKT</h2>${staff ? filterBarHTML('np') : ''}
   <div class="row np"><input type="month" value="${R.p}" onchange="R.p=this.value||R.p;render()">
@@ -856,10 +879,11 @@ function vRaport() {
            <option value="">-- Pilih Nama Anggota --</option>
            ${ms.map(m => `<option value="${m.id}" ${m.id === R.u ? 'selected' : ''}>${E(m.nama)}</option>`).join('')}
          </select>` : ''}
-         ${R.mode === 'ind' && R.u ? `<select title="Pilih Pelatih untuk Raport Anggota Ini" onchange="setPelatihMurid('${R.u}',this.value)">
+         ${(R.u || targetUnitId) ? `<select id="r_pelatih_sel" title="Pilih Pelatih Raport" onchange="R.pelatih=this.value;if('${R.u}')setPelatihMurid('${R.u}',this.value)">
            <option value="" ${!pelatihTersimpan ? 'selected' : ''}>-- Pelatih Otomatis --</option>
            ${daftarPelatih.map(nm => `<option value="${E(nm)}" ${pelatihTersimpan === nm ? 'selected' : ''}>${E(nm)}</option>`).join('')}
          </select>` : ''}
+         ${targetUnitId ? `<button class="b" title="Terapkan nama pelatih ini ke semua anggota di unit ${E(targetUnitNama)}" onclick="setPelatihUnit('${targetUnitId}',v('r_pelatih_sel'))">👥 Terapkan ke Semua Anggota Unit ${E(targetUnitNama)}</button>` : ''}
          ${R.mode === 'ukt' ? `
            <select onchange="R.uktBulan=+this.value;render()" title="Rentang Evaluasi">
              <option value="3" ${R.uktBulan === 3 ? 'selected' : ''}>3 Bulan Terakhir</option>
