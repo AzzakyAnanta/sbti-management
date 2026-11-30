@@ -291,18 +291,25 @@ function authHTML() {
         <input id="rl" type="date" value="${E(v('rl'))}" required>
         <input id="rt" placeholder="Nomor telepon siswa *" value="${E(v('rt'))}" required>
         <input id="rd" placeholder="Nomor kontak darurat / orang tua *" value="${E(v('rd'))}" required>
+
+        <label class="m" style="display:block;font-size:12px;margin:2px 0 4px">Wilayah *</label>
         <select id="rw" onchange="onRegWilayahChange()" required>
-          <option value="">-- Pilih Wilayah * --</option>
+          <option value="">${ws.length ? '-- Pilih Wilayah * --' : '-- Belum ada data wilayah --'}</option>
           ${ws.map(w => `<option value="${E(w.nama)}" ${selW === w.nama ? 'selected' : ''}>${E(w.nama)}</option>`).join('')}
         </select>
+
+        <label class="m" style="display:block;font-size:12px;margin:2px 0 4px">Cabang *</label>
         <select id="rc" onchange="onRegCabangChange()" ${!selW ? 'disabled' : ''} required>
-          <option value="">${selW ? '-- Pilih Cabang * --' : '-- Pilih Wilayah Terlebih Dahulu --'}</option>
+          <option value="">${selW ? '-- Pilih Cabang * --' : '-- Pilih wilayah di atas dulu --'}</option>
           ${cs.map(cb => `<option value="${E(cb.nama)}" ${selC === cb.nama ? 'selected' : ''}>${E(cb.nama)}</option>`).join('')}
         </select>
+
+        <label class="m" style="display:block;font-size:12px;margin:2px 0 4px">Unit Latihan *</label>
         <select id="ru" ${!selC ? 'disabled' : ''} required>
-          <option value="">${selC ? '-- Pilih Unit Latihan * --' : '-- Pilih Cabang Terlebih Dahulu --'}</option>
+          <option value="">${selC ? '-- Pilih Unit Latihan * --' : '-- Pilih cabang di atas dulu --'}</option>
           ${us.map(u => `<option value="${E(u.nama)}" ${selU === u.nama ? 'selected' : ''}>${E(u.nama)}</option>`).join('')}
         </select>
+
         <select id="rs">${SABUK_LIST.map(sb => `<option value="${sb.id}" ${v('rs') === sb.id ? 'selected' : ''}>Sabuk ${E(sb.nama)}</option>`).join('')}</select>
         <input id="ro" placeholder="No. Anggota (contoh: SBTI-001) *" value="${E(v('ro'))}" required>
         <input id="rp" type="password" placeholder="Buat kata sandi *" required>
