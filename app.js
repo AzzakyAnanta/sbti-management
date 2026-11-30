@@ -165,7 +165,7 @@ function resolvePelatihMurid(u, p) {
   const wId = S.cabang?.[S.unit?.[m.unit]?.cabang]?.wilayah || '';
   const daftarStaff = Object.values(S.staff || {});
   const pelatihWilayah = (wId && daftarStaff.find(st => st.wilayah === wId)?.nama) || daftarStaff[0]?.nama;
-  return (role === 'pelatih' ? S.staff[uid]?.nama : '') || nilaiMurid || pelatihSesi || pelatihUnitLain || pelatihWilayah || '-';
+  return nilaiMurid || pelatihSesi || pelatihUnitLain || pelatihWilayah || '-';
 }
 
 function rap(u, p) {
@@ -824,8 +824,11 @@ async function setPelatihMurid(muridId, namaPelatih) {
   if (!muridId) return;
   const old = S.murid[muridId];
   if (!old) return;
+  S.murid[muridId] = { ...old, pelatihId: namaPelatih };
+  render();
   await save('murid/' + muridId, { ...old, pelatihId: namaPelatih });
-  toast(`Pelatih untuk ${old.nama} disimpan: ${namaPelatih || 'Otomatis'}`);
+  await load(true);
+  toast(`Nama pelatih raport diubah menjadi: ${namaPelatih || 'Otomatis'}`);
 }
 
 function vRaport() {
@@ -839,7 +842,7 @@ function vRaport() {
     ...Object.values(S.sesi || {}).map(x => x.pelatih).filter(Boolean)
   ])];
   const mAktif = S.murid[R.u];
-  const pelatihAktif = R.u ? resolvePelatihMurid(R.u, R.p) : '';
+  const pelatihTersimpan = mAktif?.pelatihId || '';
 
   return `<h2 class="np">Raport & Kelayakan UKT</h2>${staff ? filterBarHTML('np') : ''}
   <div class="row np"><input type="month" value="${R.p}" onchange="R.p=this.value||R.p;render()">
@@ -853,9 +856,9 @@ function vRaport() {
            <option value="">-- Pilih Nama Anggota --</option>
            ${ms.map(m => `<option value="${m.id}" ${m.id === R.u ? 'selected' : ''}>${E(m.nama)}</option>`).join('')}
          </select>` : ''}
-         ${R.mode === 'ind' && R.u ? `<select title="Tetapkan Pelatih untuk Anggota Ini" onchange="setPelatihMurid('${R.u}',this.value)">
-           <option value="">-- Pelatih Otomatis --</option>
-           ${daftarPelatih.map(nm => `<option value="${E(nm)}" ${(mAktif?.pelatihId || pelatihAktif) === nm ? 'selected' : ''}>${E(nm)}</option>`).join('')}
+         ${R.mode === 'ind' && R.u ? `<select title="Pilih Pelatih untuk Raport Anggota Ini" onchange="setPelatihMurid('${R.u}',this.value)">
+           <option value="" ${!pelatihTersimpan ? 'selected' : ''}>-- Pelatih Otomatis --</option>
+           ${daftarPelatih.map(nm => `<option value="${E(nm)}" ${pelatihTersimpan === nm ? 'selected' : ''}>${E(nm)}</option>`).join('')}
          </select>` : ''}
          ${R.mode === 'ukt' ? `
            <select onchange="R.uktBulan=+this.value;render()" title="Rentang Evaluasi">
@@ -1604,4 +1607,4 @@ async function daftarPelatih() {
   }
   render();
 })();
-setInterval(() => { if (entered) load(); }, 10000);
+setInterval(() => { if (entered) load(); }, 3000);
