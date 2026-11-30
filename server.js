@@ -194,7 +194,7 @@ function saveMurid(id, d, { allowPw = true } = {}) {
   const tgl = dateOk.test(d.tglGabung || '') ? d.tglGabung : (ex?.tgl_gabung || today());
   const telp = d.telp !== undefined ? str(d.telp, 30) : (ex?.telp || '');
   const kontakDarurat = d.kontakDarurat !== undefined ? str(d.kontak_darurat, 60) : (ex?.kontak_darurat || '');
-  const pelatihId = d.pelatihId !== undefined ? str(d.pelatihId, 100) : (ex?.pelatih_id || '');
+  const pelatihId = d.pelatihId !== undefined ? str(d.pelatihId, 100) : (ex?.pelatih_id ?? (kvGet('pelatihRaport') || ''));
   const pass = allowPw && typeof d.password === 'string' && d.password.length >= 1 ? hashPw(d.password) : (ex?.pass_hash ?? null);
   const no = str(d.noAnggota, 30) || ex?.no_anggota || nextNoAnggota();
 
@@ -364,7 +364,13 @@ const SET = {
     need(a, 'pelatih');
     if (key !== 'main' || typeof d !== 'object' || !d) throw bad('Konfigurasi tidak valid');
     if (typeof d.kode === 'string' && d.kode.trim().length >= 3) kvSet('kode', d.kode.trim().slice(0, 64));
-    if (d.pelatihRaport !== undefined) kvSet('pelatihRaport', str(d.pelatihRaport, 100));
+    if (d.pelatihRaport !== undefined) {
+      const pNama = str(d.pelatihRaport, 100);
+      tx(() => {
+        kvSet('pelatihRaport', pNama);
+        run('UPDATE murid SET pelatih_id=?', pNama);
+      });
+    }
     if (d.site && typeof d.site === 'object') {
       const logo = typeof d.site.logo === 'string' && d.site.logo.length <= 400_000 ? d.site.logo : '';
       kvSet('site', {
