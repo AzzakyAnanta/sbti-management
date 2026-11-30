@@ -92,6 +92,7 @@ try { db.exec("ALTER TABLE murid ADD COLUMN tgl_lahir TEXT NOT NULL DEFAULT ''")
 try { db.exec("ALTER TABLE murid ADD COLUMN kontak_darurat TEXT NOT NULL DEFAULT ''"); } catch {}
 try { db.exec("ALTER TABLE murid ADD COLUMN status TEXT NOT NULL DEFAULT 'aktif'"); } catch {}
 try { db.exec("ALTER TABLE sabuk_riwayat ADD COLUMN ket TEXT NOT NULL DEFAULT ''"); } catch {}
+try { db.exec("ALTER TABLE absen ADD COLUMN verified INTEGER NOT NULL DEFAULT 1"); } catch {}
 if (!kvGet('kode')) kvSet('kode', DEFAULT_KODE_PELATIH);
 
 function struktur() {
@@ -140,7 +141,13 @@ function buildS(a) {
 
   const own = staff ? [] : [a.uid];
   for (const r of staff ? all('SELECT * FROM absen') : all('SELECT * FROM absen WHERE murid_id=?', ...own))
-    S.absen[`${r.sesi_id}_${r.murid_id}`] = { sesi: r.sesi_id, uid: r.murid_id, status: r.status, waktu: r.updated_at };
+    S.absen[`${r.sesi_id}_${r.murid_id}`] = {
+      sesi: r.sesi_id,
+      uid: r.murid_id,
+      status: r.status,
+      verified: Boolean(r.verified ?? 1),
+      waktu: r.updated_at,
+    };
 
   const sk = {};
   for (const r of staff ? all('SELECT * FROM nilai_skor') : all('SELECT * FROM nilai_skor WHERE murid_id=?', ...own))
@@ -275,18 +282,23 @@ const SET = {
     if (!s) throw bad('Sesi latihan tidak ditemukan');
     if (!get('SELECT 1 AS x FROM murid WHERE id=?', uid)) throw bad('Anggota tidak ditemukan');
 
+    let verified = 1;
     if (a.role === 'murid') {
       if (uid !== a.uid) throw forbidden();
       if (!['hadir', 'terlambat', 'izin', 'sakit'].includes(d.status)) throw bad('Status absensi tidak valid');
       if (s.tgl !== today()) throw bad('Absensi mandiri hanya dibuka pada hari latihan berlangsung');
+      const ex = get('SELECT verified FROM absen WHERE sesi_id=? AND murid_id=?', sesi, uid);
+      if (ex && ex.verified === 1) throw bad('Absensi sudah diterima pelatih dan tidak dapat diubah lagi');
+      verified = 0; // Pengajuan dari murid menunggu persetujuan pelatih
     } else {
       need(a, 'pelatih');
       if (!['hadir', 'terlambat', 'izin', 'sakit', 'alpha'].includes(d.status)) throw bad('Status absensi tidak valid');
+      verified = d.verified === false ? 0 : 1; // Langsung diterima oleh pelatih
     }
     const waktu = new Date(Date.now() + TZ_OFFSET * 36e5).toISOString();
-    run(`INSERT INTO absen(sesi_id,murid_id,status,updated_at) VALUES(?,?,?,?)
-         ON CONFLICT(sesi_id,murid_id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at`,
-      sesi, uid, d.status, waktu);
+    run(`INSERT INTO absen(sesi_id,murid_id,status,verified,updated_at) VALUES(?,?,?,?,?)
+         ON CONFLICT(sesi_id,murid_id) DO UPDATE SET status=excluded.status,verified=excluded.verified,updated_at=excluded.updated_at`,
+      sesi, uid, d.status, verified, waktu);
   },
 
   nilai(a, key, d) {
@@ -502,7 +514,7 @@ const ROUTES = {
       }
       for (const r of (b.sabuk_riwayat || [])) run('INSERT INTO sabuk_riwayat(murid_id,sabuk,tgl,ket) VALUES(?,?,?,?)', r.murid_id, r.sabuk, r.tgl, r.ket || '');
       for (const r of (b.sesi || [])) run('INSERT INTO sesi(id,tgl,jam,jenis,materi,pelatih,unit_id) VALUES(?,?,?,?,?,?,?)', r.id, r.tgl, r.jam || '', r.jenis || 'Latihan Rutin', r.materi, r.pelatih || '', r.unit_id || null);
-      for (const r of (b.absen || [])) run('INSERT INTO absen(sesi_id,murid_id,status,updated_at) VALUES(?,?,?,?)', r.sesi_id, r.murid_id, r.status, r.updated_at || '');
+      for (const r of (b.absen || [])) run('INSERT INTO absen(sesi_id,murid_id,status,verified,updated_at) VALUES(?,?,?,?,?)', r.sesi_id, r.murid_id, r.status, r.verified ?? 1, r.updated_at || '');
       if (Array.isArray(b.materi) && b.materi.length) {
         run('DELETE FROM materi');
         for (const r of b.materi) run('INSERT INTO materi(id,kategori,nama,urut) VALUES(?,?,?,?)', r.id, r.kategori, r.nama, r.urut || 0);
@@ -538,6 +550,8 @@ const ROUTES = {
         if (uid !== a.uid) throw forbidden();
         const sr = get('SELECT tgl FROM sesi WHERE id=?', sesi);
         if (!sr || sr.tgl !== today()) throw bad('Absensi hanya bisa dibatalkan pada hari yang sama');
+        const ex = get('SELECT verified FROM absen WHERE sesi_id=? AND murid_id=?', sesi, uid);
+        if (ex && ex.verified === 1) throw bad('Absensi sudah diterima pelatih dan tidak dapat dibatalkan');
       } else need(a, 'pelatih');
       run('DELETE FROM absen WHERE sesi_id=? AND murid_id=?', sesi, uid);
       return { ok: true };
