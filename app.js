@@ -161,7 +161,8 @@ function rap(u, p) {
 
   const c = { hadir: 0, terlambat: 0, izin: 0, sakit: 0, alpha: 0 }, mm = {}, cat = [];
   ss.forEach(s => {
-    const a = S.absen[s.id + '_' + u]?.status;
+    const ab = S.absen[s.id + '_' + u];
+    const a = (ab && ab.verified !== false) ? ab.status : '';
     if (a in c) c[a]++;
     const n = S.nilai[s.id + '_' + u], d = dAvg(n);
     if (d != null) (mm[s.materi] ??= []).push(d);
@@ -194,7 +195,8 @@ function rapPeriode(u, endYm, jumlahBulan = 3) {
 
   const c = { hadir: 0, terlambat: 0, izin: 0, sakit: 0, alpha: 0 }, nilaiList = [];
   ss.forEach(s => {
-    const a = S.absen[s.id + '_' + u]?.status;
+    const ab = S.absen[s.id + '_' + u];
+    const a = (ab && ab.verified !== false) ? ab.status : '';
     if (a in c) c[a]++;
     const d = dAvg(S.nilai[s.id + '_' + u]);
     if (d != null) nilaiList.push(d);
@@ -365,7 +367,10 @@ function vDash() {
   const p = today().slice(0, 7);
   const ws = listWilayah(), cs = listCabang(F.w), us = listUnit(F.c, F.w);
   const ms = muridList(false, true), ss = sesiList(true), sp = ss.filter(s => ym(s.tgl) === p);
-  const h = sp.reduce((n, s) => n + ms.filter(m => ['hadir', 'terlambat'].includes(S.absen[s.id + '_' + m.id]?.status)).length, 0);
+  const h = sp.reduce((n, s) => n + ms.filter(m => {
+    const ab = S.absen[s.id + '_' + m.id];
+    return ab && ab.verified !== false && ['hadir', 'terlambat'].includes(ab.status);
+  }).length, 0);
   const td = ss.filter(s => s.tgl === today());
 
   return `<h2>Dashboard</h2>${filterBarHTML()}
@@ -374,7 +379,8 @@ function vDash() {
     ${td.length ? td.map(s => {
       const targetMs = s.unit ? ms.filter(m => m.unit === s.unit) : ms;
       const belum = targetMs.filter(m => !S.absen[s.id + '_' + m.id]);
-      return `<p><b>${E(s.materi)}</b> ${s.jenis ? `<span class="m">[${E(s.jenis)}]</span>` : ''}${s.jam ? ` <span class="m">(🕒 ${E(s.jam)})</span>` : ''} — sudah absen ${targetMs.length - belum.length} dari ${targetMs.length}</p>`;
+      const pending = targetMs.filter(m => S.absen[s.id + '_' + m.id]?.verified === false);
+      return `<p><b>${E(s.materi)}</b> ${s.jenis ? `<span class="m">[${E(s.jenis)}]</span>` : ''}${s.jam ? ` <span class="m">(🕒 ${E(s.jam)})</span>` : ''} — sudah absen ${targetMs.length - belum.length} dari ${targetMs.length}${pending.length ? ` <span style="color:#facc15;font-weight:700">(${pending.length} menunggu persetujuan)</span>` : ''}</p>`;
     }).join('') : '<p class="m">Belum ada latihan hari ini. Buat latihan di menu Latihan & Absen.</p>'}
   </div>
   <div class="card"><h3 style="margin-top:0">Ringkasan perkembangan (${fm(p)})</h3>
@@ -574,9 +580,10 @@ function vLatihan() {
   </div>
   <div class="card tw"><table><tr><th>Tanggal & Jam</th><th>Jenis</th><th>Unit</th><th>Materi</th><th>Hadir</th><th>Dinilai</th><th></th></tr>
     ${sesiList(true).map(s => {
-      const hadir = Object.keys(S.absen).filter(x => x.startsWith(s.id + '_') && ['hadir', 'terlambat'].includes(S.absen[x].status)).length;
+      const hadir = Object.keys(S.absen).filter(x => x.startsWith(s.id + '_') && S.absen[x].verified !== false && ['hadir', 'terlambat'].includes(S.absen[x].status)).length;
+      const pending = Object.keys(S.absen).filter(x => x.startsWith(s.id + '_') && S.absen[x].verified === false).length;
       const dinilai = Object.keys(S.nilai).filter(x => x.startsWith(s.id + '_')).length;
-      return `<tr><td>${fd(s.tgl)}${s.jam ? `<div class="m" style="font-size:12px">🕒 ${E(s.jam)}</div>` : ''}</td><td><span class="m" style="font-size:12px">${E(s.jenis || 'Latihan Rutin')}</span></td><td>${E(S.unit[s.unit]?.nama || 'Semua Unit')}</td><td>${E(s.materi)}</td><td>${hadir}</td><td>${dinilai}</td><td><button class="b" onclick="sel='${s.id}';render()">Buka</button></td></tr>`;
+      return `<tr><td>${fd(s.tgl)}${s.jam ? `<div class="m" style="font-size:12px">🕒 ${E(s.jam)}</div>` : ''}</td><td><span class="m" style="font-size:12px">${E(s.jenis || 'Latihan Rutin')}</span></td><td>${E(S.unit[s.unit]?.nama || 'Semua Unit')}</td><td>${E(s.materi)}</td><td>${hadir}${pending ? ` <span style="color:#facc15;font-size:11.5px;font-weight:700">(+${pending}⏳)</span>` : ''}</td><td>${dinilai}</td><td><button class="b" onclick="sel='${s.id}';render()">Buka</button></td></tr>`;
     }).join('') || '<tr><td colspan="7" class="m">Belum ada latihan.</td></tr>'}
   </table></div>`;
 }
@@ -597,18 +604,37 @@ async function absenSemuaHadir(sesiId) {
   const belum = ms.filter(m => !S.absen[sesiId + '_' + m.id]);
   if (!belum.length) return toast('Semua anggota aktif sudah memiliki status absensi');
   for (const m of belum) {
-    await API('set', { body: { path: `absen/${sesiId}_${m.id}`, data: { sesi: sesiId, uid: m.id, status: 'hadir' } } });
+    await API('set', { body: { path: `absen/${sesiId}_${m.id}`, data: { sesi: sesiId, uid: m.id, status: 'hadir', verified: true } } });
   }
   await load(true);
   toast(`${belum.length} anggota ditandai Hadir`);
 }
 
+async function terimaSemuaPengajuan(sesiId) {
+  const s = S.sesi[sesiId];
+  if (!s) return;
+  const ms = muridList(false, false).filter(m => !s.unit || m.unit === s.unit);
+  const pending = ms.filter(m => S.absen[sesiId + '_' + m.id] && S.absen[sesiId + '_' + m.id].verified === false);
+  if (!pending.length) return toast('Tidak ada pengajuan absensi yang menunggu persetujuan');
+  for (const m of pending) {
+    const ab = S.absen[sesiId + '_' + m.id];
+    await API('set', { body: { path: `absen/${sesiId}_${m.id}`, data: { sesi: sesiId, uid: m.id, status: ab.status, verified: true } } });
+  }
+  await load(true);
+  toast(`${pending.length} pengajuan absensi diterima`);
+}
+
 function vSesi() {
   const s = S.sesi[sel], ms = muridList(false, false).filter(m => !s.unit || m.unit === s.unit);
   const [defJ1, defJ2] = (s.jam || '00:00 - 00:00').split(' - ');
-  return `<div class="row" style="justify-content:space-between">
+  const jmlPending = ms.filter(m => S.absen[sel + '_' + m.id]?.verified === false).length;
+
+  return `<div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
     <div class="row" style="margin:0"><button class="b" onclick="sel=null;render()">← Kembali</button><h2 style="margin:0">${fd(s.tgl)}</h2></div>
-    <button class="b p" onclick="absenSemuaHadir('${sel}')">✅ Tandai Semua Hadir</button>
+    <div class="row" style="margin:0">
+      ${jmlPending ? `<button class="b p" style="background:#16a34a;border-color:#16a34a" onclick="terimaSemuaPengajuan('${sel}')">✅ Terima Semua Pengajuan (${jmlPending})</button>` : ''}
+      <button class="b p" onclick="absenSemuaHadir('${sel}')">Tandai Semua Hadir</button>
+    </div>
   </div>
   <div class="card"><div class="row">
     <select id="ejenis">${JENIS_SESI.map(j => `<option value="${E(j)}" ${(s.jenis || 'Latihan Rutin') === j ? 'selected' : ''}>${E(j)}</option>`).join('')}</select>
@@ -620,10 +646,21 @@ function vSesi() {
     <button class="b p" onclick="save('sesi/${sel}',{...S.sesi['${sel}'],jenis:v('ejenis'),tgl:v('et'),jam:v('ej1')+' - '+v('ej2'),materi:v('em').trim()})">Simpan</button>
     <button class="b d" onclick="if(confirm('Hapus latihan?')){const id=sel;sel=null;del('sesi/'+id)}">Hapus Latihan</button>
   </div></div>
-  <div class="card tw"><table><tr><th>Nama</th><th>Sabuk</th><th>Absensi</th><th>Jam Absen</th><th>Rata-rata</th><th></th></tr>
+  <div class="card tw"><table><tr><th>Nama</th><th>Sabuk</th><th>Status & Persetujuan Pelatih</th><th>Jam Absen</th><th>Rata-rata</th><th></th></tr>
     ${ms.map(m => {
       const ab = S.absen[sel + '_' + m.id], a = ab?.status || '';
-      return `<tr><td>${E(m.nama)}</td><td>${E(sabukNama(m.sabuk))}</td><td><select onchange="this.value?save('absen/${sel}_${m.id}',{sesi:'${sel}',uid:'${m.id}',status:this.value}):del('absen/${sel}_${m.id}')"><option value="">Belum absen</option>${STATUS_ABSEN.map(k => `<option value="${k}" ${a === k ? 'selected' : ''}>${cap(k)}</option>`).join('')}</select></td><td class="m">${ab?.waktu ? ab.waktu.slice(11, 16) : '-'}</td><td>${f(dAvg(S.nilai[sel + '_' + m.id]))}</td><td><button class="b" onclick="nForm('${m.id}')">Nilai</button></td></tr>`;
+      const isPending = ab && ab.verified === false;
+      const aksiApproval = isPending
+        ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+             <span style="padding:3px 8px;border-radius:6px;font-size:12px;font-weight:700;background:rgba(250,204,21,.16);color:#facc15;border:1px solid rgba(250,204,21,.35)">⏳ Pengajuan: ${cap(a)}</span>
+             <button class="b p" style="padding:4px 10px;font-size:12px;background:#16a34a;border-color:#16a34a" onclick="save('absen/${sel}_${m.id}',{sesi:'${sel}',uid:'${m.id}',status:'${a}',verified:true});toast('Absensi ${E(m.nama)} diterima')">✅ Terima</button>
+             <button class="b d" style="padding:4px 10px;font-size:12px" onclick="del('absen/${sel}_${m.id}');toast('Pengajuan absensi ditolak')">✕ Tolak</button>
+           </div>`
+        : `<select onchange="this.value?save('absen/${sel}_${m.id}',{sesi:'${sel}',uid:'${m.id}',status:this.value,verified:true}):del('absen/${sel}_${m.id}')">
+             <option value="">Belum absen</option>
+             ${STATUS_ABSEN.map(k => `<option value="${k}" ${a === k ? 'selected' : ''}>${cap(k)}${a === k ? ' (Diterima)' : ''}</option>`).join('')}
+           </select>`;
+      return `<tr><td>${E(m.nama)}</td><td>${E(sabukNama(m.sabuk))}</td><td>${aksiApproval}</td><td class="m">${ab?.waktu ? ab.waktu.slice(11, 16) : '-'}</td><td>${f(dAvg(S.nilai[sel + '_' + m.id]))}</td><td><button class="b" onclick="nForm('${m.id}')">Nilai</button></td></tr>`;
     }).join('') || '<tr><td colspan="6" class="m">Belum ada anggota aktif.</td></tr>'}
   </table></div>`;
 }
@@ -938,6 +975,8 @@ function vAbsen() {
     <div style="display:flex;flex-direction:column;gap:14px">
       ${ss.map(s => {
         const ab = S.absen[s.id + '_' + uid], a = ab?.status;
+        const sudahDiterima = ab && ab.verified !== false;
+        const menunggu = ab && ab.verified === false;
         const [jMulai, jSelesai] = (s.jam || '').split('-').map(x => x.trim());
         const unitNama = S.unit[s.unit]?.nama || S.unit[me.unit]?.nama || 'Semua Unit';
         return `<div style="display:flex;gap:14px;align-items:stretch">
@@ -951,10 +990,11 @@ function vAbsen() {
               📍 ${E(unitNama)}
             </div>
             <div class="m" style="font-size:13px;margin-bottom:10px">${E(s.pelatih || 'Pelatih SBTI')}</div>
-            ${isToday
-              ? `<div class="btns" style="margin-top:4px">${['hadir', 'terlambat', 'izin', 'sakit'].map(k => `<button class="b ${a === k ? 'on' : ''}" onclick="save('absen/${s.id}_${uid}',{sesi:'${s.id}',uid:'${uid}',status:'${k}'})">${cap(k)}</button>`).join('')}</div>`
-              : `<div class="m" style="font-size:12px">Absensi mandiri hanya dibuka pada hari latihan berlangsung.</div>`}
-            ${a ? `<div style="margin-top:10px;color:#4ade80;font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:6px">✅ Absen Diterima (${cap(a)})</div>` : ''}
+            ${isToday && !sudahDiterima
+              ? `<div class="btns" style="margin-top:4px">${['hadir', 'terlambat', 'izin', 'sakit'].map(k => `<button class="b ${a === k ? 'on' : ''}" onclick="save('absen/${s.id}_${uid}',{sesi:'${s.id}',uid:'${uid}',status:'${k}'});toast('Pengajuan absen terkirim, menunggu persetujuan pelatih')">${cap(k)}</button>`).join('')}</div>`
+              : (!isToday && !ab ? `<div class="m" style="font-size:12px">Absensi mandiri hanya dibuka pada hari latihan berlangsung.</div>` : '')}
+            ${menunggu ? `<div style="margin-top:10px;color:#facc15;font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:6px">⏳ Menunggu persetujuan pelatih (${cap(a)})</div>` : ''}
+            ${sudahDiterima ? `<div style="margin-top:10px;color:#4ade80;font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:6px">✅ Absen Diterima (${cap(a)})</div>` : ''}
           </div>
         </div>`;
       }).join('')}
