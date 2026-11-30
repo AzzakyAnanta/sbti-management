@@ -828,10 +828,13 @@ function exportRekapCSV() {
 async function setPelatihRaportGlobal(namaPelatih) {
   R.pelatih = namaPelatih;
   S.cfg.main = { ...(S.cfg.main || {}), pelatihRaport: namaPelatih };
+  Object.keys(S.murid || {}).forEach(id => {
+    S.murid[id] = { ...S.murid[id], pelatihId: namaPelatih };
+  });
   render();
   await save('cfg/main', { ...(S.cfg.main || {}), pelatihRaport: namaPelatih });
   await load(true);
-  toast(`Nama pelatih raport diubah menjadi: ${namaPelatih || 'Otomatis'}`);
+  toast(`Nama pelatih semua anggota diubah menjadi: ${namaPelatih || 'Otomatis'}`);
 }
 
 function vRaport() {
@@ -858,7 +861,7 @@ function vRaport() {
            <option value="">-- Pilih Nama Anggota --</option>
            ${ms.map(m => `<option value="${m.id}" ${m.id === R.u ? 'selected' : ''}>${E(m.nama)}</option>`).join('')}
          </select>` : ''}
-         <select title="Pilih Pelatih Raport" onchange="setPelatihRaportGlobal(this.value)">
+         <select title="Pilih Pelatih Raport Semua Anggota" onchange="setPelatihRaportGlobal(this.value)">
            <option value="" ${!pelatihTersimpan ? 'selected' : ''}>-- Pelatih Otomatis --</option>
            ${daftarPelatih.map(nm => `<option value="${E(nm)}" ${pelatihTersimpan === nm ? 'selected' : ''}>${E(nm)}</option>`).join('')}
          </select>
