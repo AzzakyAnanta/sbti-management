@@ -315,8 +315,10 @@ function authHTML() {
         </select>
         <label class="m" style="display:block;font-size:12px;margin:2px 0 4px">Tanggal Lahir *</label>
         <input id="rl" type="date" value="${E(v('rl'))}" required>
-        <input id="rt" placeholder="Nomor telepon siswa *" value="${E(v('rt'))}" required>
-        <input id="rd" placeholder="Nomor kontak darurat / orang tua *" value="${E(v('rd'))}" required>
+        <label class="m" style="display:block;font-size:12px;margin:2px 0 4px">Nomor Telepon / WhatsApp Siswa *</label>
+        <input id="rt" type="tel" placeholder="Contoh: 081234567890 *" value="${E(v('rt'))}" required>
+        <label class="m" style="display:block;font-size:12px;margin:2px 0 4px">Nomor Darurat / Orang Tua (SOS) *</label>
+        <input id="rd" type="tel" placeholder="Nomor HP Orang Tua / Wali *" value="${E(v('rd'))}" required>
 
         <label class="m" style="display:block;font-size:12px;margin:2px 0 4px">Wilayah *</label>
         <select id="rw" onchange="onRegWilayahChange()" required>
@@ -474,7 +476,19 @@ function vAnggota() {
   <div class="card tw"><table><tr><th>No. Anggota</th><th>Nama</th><th>Usia</th><th>Sabuk</th><th>Unit latihan</th><th>Kontak / Darurat</th><th>Status</th><th></th></tr>
     ${ms.map(m => {
       const st = statusMurid(m);
-      return `<tr><td>${E(m.noAnggota)}</td><td><b>${E(m.nama)}</b><div class="m" style="font-size:11.5px">${E(m.jk || '')}${m.tglGabung ? ' · Gabung ' + fd(m.tglGabung) : ''}</div></td><td>${hitungUsia(m.tglLahir)}</td><td><b>${E(sabukNama(m.sabuk))}</b></td><td>${E(unitLabel(m.unit))}</td><td><div>${E(m.telp || '-')}</div>${m.kontakDarurat ? `<div class="m" style="font-size:11.5px">🆘 ${E(m.kontakDarurat)}</div>` : ''}</td><td>${badgeStatusMurid(st)}</td>
+      const telUtama = m.telp
+        ? `<a href="tel:${E(m.telp.replace(/[^0-9+]/g, ''))}" style="color:inherit;text-decoration:none;font-weight:600">${E(m.telp)}</a>`
+        : `<span class="m">-</span>`;
+      const telDarurat = m.kontakDarurat
+        ? `<div style="margin-top:4px;display:flex;align-items:center;gap:6px">
+             <span style="background:#ef4444;color:#fff;font-size:10px;font-weight:800;padding:1px 5px;border-radius:4px;letter-spacing:.3px">SOS</span>
+             <a href="tel:${E(m.kontakDarurat.replace(/[^0-9+]/g, ''))}" style="color:#cbd5e1;font-size:12.5px;text-decoration:none">${E(m.kontakDarurat)}</a>
+           </div>`
+        : `<div style="margin-top:4px;display:flex;align-items:center;gap:6px">
+             <span style="background:rgba(239,68,68,.25);color:#fca5a5;font-size:10px;font-weight:700;padding:1px 5px;border-radius:4px">SOS</span>
+             <span class="m" style="font-size:11.5px;font-style:italic">Belum diisi</span>
+           </div>`;
+      return `<tr><td>${E(m.noAnggota)}</td><td><b>${E(m.nama)}</b><div class="m" style="font-size:11.5px">${E(m.jk || '')}${m.tglGabung ? ' · Gabung ' + fd(m.tglGabung) : ''}</div></td><td>${hitungUsia(m.tglLahir)}</td><td><b>${E(sabukNama(m.sabuk))}</b></td><td>${E(unitLabel(m.unit))}</td><td><div>${telUtama}</div>${telDarurat}</td><td>${badgeStatusMurid(st)}</td>
       <td style="white-space:nowrap"><button class="b" onclick="openSabukHistory('${m.id}')" title="Riwayat Kenaikan Sabuk">🥋 Sabuk</button> <button class="b" onclick="R.mode='ind';R.u='${m.id}';go('raport')">Raport</button> <button class="b" onclick="mForm('${m.id}')">Edit</button> <button class="b d" onclick="if(confirm('Hapus anggota ini?'))del('murid/${m.id}')">Hapus</button></td></tr>`;
     }).join('') || '<tr><td colspan="8" class="m">Belum ada anggota.</td></tr>'}
   </table></div>`;
@@ -547,7 +561,7 @@ function mForm(id) {
     <label class="m" style="font-size:12px">Tanggal Bergabung</label>
     <input id="fg" type="date" value="${m.tglGabung || today()}">
     <input id="ft" placeholder="Nomor telepon siswa" value="${E(m.telp)}">
-    <input id="fdar" placeholder="Nomor kontak darurat / orang tua" value="${E(m.kontakDarurat || '')}">
+    <input id="fdar" placeholder="Nomor kontak darurat / orang tua (SOS)" value="${E(m.kontakDarurat || '')}">
     <input id="fp" type="password" placeholder="${id ? 'Ganti kata sandi (opsional)' : 'Kata sandi login murid'}">
     <label class="m">Pas Foto Raport (3x4, opsional)</label>
     <input id="ff" type="file" accept="image/*">
@@ -1415,7 +1429,7 @@ function openInfoProfile() {
       </select>
       <label class="m">Nomor Telepon Siswa</label>
       <input id="ip_telp" value="${E(m.telp)}">
-      <label class="m">Kontak Darurat / Orang Tua</label>
+      <label class="m">Kontak Darurat / Orang Tua (SOS)</label>
       <input id="ip_dar" value="${E(m.kontakDarurat || '')}">
       <div class="btns">
         <button class="b p" onclick="saveInfoProfile()">Simpan</button>
