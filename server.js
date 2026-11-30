@@ -233,7 +233,7 @@ const SET = {
       const jk = d.jk !== undefined ? (d.jk === 'Perempuan' ? 'Perempuan' : 'Laki-laki') : ex.jk;
       const tglLahir = d.tglLahir !== undefined ? (dateOk.test(d.tglLahir) ? d.tglLahir : '') : (ex.tgl_lahir || '');
       const telp = d.telp !== undefined ? str(d.telp, 30) : ex.telp;
-      const kontakDarurat = d.kontakDarurat !== undefined ? str(d.kontakDarurat, 60) : (ex.kontak_darurat || '');
+      const kontakDarurat = d.kontakDarurat !== undefined ? str(d.kontak_darurat, 60) : (ex.kontak_darurat || '');
       const pelatihId = d.pelatihId !== undefined ? str(d.pelatihId, 100) : (ex.pelatih_id || '');
       const foto = typeof d.foto === 'string' && d.foto.length <= 400_000 ? d.foto : (ex.foto || '');
       const pass = typeof d.password === 'string' && d.password.length >= 1 ? hashPw(d.password) : ex.pass_hash;
@@ -535,6 +535,18 @@ const ROUTES = {
       for (const r of (b.kv || [])) run('INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', r.k, r.v);
     });
     return { ok: true };
+  },
+
+  'POST /api/set-pelatih-unit': (req, b) => {
+    need(auth(req), 'pelatih');
+    const unitId = str(b.unitId, 64);
+    const pelatihId = str(b.pelatihId, 100);
+    if (!unitId || !refs('unit', unitId)) throw bad('Unit latihan tidak ditemukan');
+    const members = all('SELECT id FROM murid WHERE unit_id=?', unitId);
+    tx(() => {
+      run('UPDATE murid SET pelatih_id=? WHERE unit_id=?', pelatihId, unitId);
+    });
+    return { ok: true, updated: members.length };
   },
 
   'POST /api/set': (req, b) => {
