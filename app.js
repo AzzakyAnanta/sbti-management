@@ -256,14 +256,31 @@ function render() {
 const go = x => { view = x; sel = null; render(); };
 const keluar = () => { API('logout', { body: {} }).catch(() => {}); localStorage.removeItem('sbti_token'); location.reload(); };
 
+function onRegWilayahChange() {
+  if ($('#rc')) $('#rc').value = '';
+  if ($('#ru')) $('#ru').value = '';
+  render();
+}
+
+function onRegCabangChange() {
+  if ($('#ru')) $('#ru').value = '';
+  render();
+}
+
 function authHTML() {
   const s = site();
   let c = '';
   if (tab === 'murid') {
     if (mode === 'daftar') {
       const ws = listWilayah(PUB);
-      const cs = listCabang('', PUB);
-      const us = listUnit('', '', PUB);
+      const selW = v('rw');
+      const wObj = ws.find(w => w.nama === selW);
+      const cs = wObj ? listCabang(wObj.id, PUB) : [];
+      const selC = v('rc');
+      const cObj = cs.find(cb => cb.nama === selC);
+      const us = cObj ? listUnit(cObj.id, wObj.id, PUB) : [];
+      const selU = v('ru');
+
       c = `
         <input id="rn" placeholder="Nama lengkap *" value="${E(v('rn'))}" required>
         <select id="rj">
@@ -274,12 +291,18 @@ function authHTML() {
         <input id="rl" type="date" value="${E(v('rl'))}" required>
         <input id="rt" placeholder="Nomor telepon siswa *" value="${E(v('rt'))}" required>
         <input id="rd" placeholder="Nomor kontak darurat / orang tua *" value="${E(v('rd'))}" required>
-        <input id="rw" list="wilayah-suggest" placeholder="Wilayah (mis. Tangerang Kota / Jakarta Barat) *" value="${E(v('rw'))}" required>
-        <datalist id="wilayah-suggest">${ws.map(w => `<option value="${E(w.nama)}">`).join('')}</datalist>
-        <input id="rc" list="cabang-suggest" placeholder="Cabang *" value="${E(v('rc'))}" required>
-        <datalist id="cabang-suggest">${cs.map(cb => `<option value="${E(cb.nama)}">`).join('')}</datalist>
-        <input id="ru" list="unit-suggest" placeholder="Unit latihan *" value="${E(v('ru'))}" required>
-        <datalist id="unit-suggest">${us.map(u => `<option value="${E(u.nama)}">`).join('')}</datalist>
+        <select id="rw" onchange="onRegWilayahChange()" required>
+          <option value="">-- Pilih Wilayah * --</option>
+          ${ws.map(w => `<option value="${E(w.nama)}" ${selW === w.nama ? 'selected' : ''}>${E(w.nama)}</option>`).join('')}
+        </select>
+        <select id="rc" onchange="onRegCabangChange()" ${!selW ? 'disabled' : ''} required>
+          <option value="">${selW ? '-- Pilih Cabang * --' : '-- Pilih Wilayah Terlebih Dahulu --'}</option>
+          ${cs.map(cb => `<option value="${E(cb.nama)}" ${selC === cb.nama ? 'selected' : ''}>${E(cb.nama)}</option>`).join('')}
+        </select>
+        <select id="ru" ${!selC ? 'disabled' : ''} required>
+          <option value="">${selC ? '-- Pilih Unit Latihan * --' : '-- Pilih Cabang Terlebih Dahulu --'}</option>
+          ${us.map(u => `<option value="${E(u.nama)}" ${selU === u.nama ? 'selected' : ''}>${E(u.nama)}</option>`).join('')}
+        </select>
         <select id="rs">${SABUK_LIST.map(sb => `<option value="${sb.id}" ${v('rs') === sb.id ? 'selected' : ''}>Sabuk ${E(sb.nama)}</option>`).join('')}</select>
         <input id="ro" placeholder="No. Anggota (contoh: SBTI-001) *" value="${E(v('ro'))}" required>
         <input id="rp" type="password" placeholder="Buat kata sandi *" required>
@@ -1409,9 +1432,9 @@ async function daftar() {
     ['rl', 'Tanggal lahir wajib diisi!'],
     ['rt', 'Nomor telepon siswa wajib diisi!'],
     ['rd', 'Nomor kontak darurat / orang tua wajib diisi!'],
-    ['rw', 'Wilayah wajib diisi!'],
-    ['rc', 'Cabang wajib diisi!'],
-    ['ru', 'Unit latihan wajib diisi!'],
+    ['rw', 'Wilayah wajib dipilih!'],
+    ['rc', 'Cabang wajib dipilih!'],
+    ['ru', 'Unit latihan wajib dipilih!'],
     ['rs', 'Tingkatan sabuk wajib dipilih!'],
     ['ro', 'Nomor anggota wajib diisi!'],
     ['rp', 'Kata sandi wajib diisi!']
