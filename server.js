@@ -169,7 +169,7 @@ function buildS(a) {
 
   const main = {
     site: kvGet('site') || {},
-    pelatihRaport: kvGet('pelatihRaport') || '',
+    pelatihUnit: kvGet('pelatihUnit') || {},
   };
   if (staff) main.kode = kvGet('kode') || DEFAULT_KODE_PELATIH;
   S.cfg.main = main;
@@ -201,7 +201,9 @@ function saveMurid(id, d, { allowPw = true } = {}) {
   const telp = d.telp !== undefined ? str(d.telp, 30) : (ex?.telp || '');
   const rawDarurat = d.kontakDarurat !== undefined ? d.kontakDarurat : d.kontak_darurat;
   const kontakDarurat = rawDarurat !== undefined ? str(rawDarurat, 60) : (ex?.kontak_darurat || '');
-  const pelatihId = d.pelatihId !== undefined ? str(d.pelatihId, 100) : (ex?.pelatih_id ?? (kvGet('pelatihRaport') || ''));
+  const pelatihUnitMap = kvGet('pelatihUnit') || {};
+  const defaultPelatihUnit = unit ? (pelatihUnitMap[unit] || '') : '';
+  const pelatihId = d.pelatihId !== undefined ? str(d.pelatihId, 100) : (ex?.pelatih_id ?? defaultPelatihUnit);
   const pass = allowPw && typeof d.password === 'string' && d.password.length >= 1 ? hashPw(d.password) : (ex?.pass_hash ?? null);
   const no = str(d.noAnggota, 30) || ex?.no_anggota || nextNoAnggota();
 
@@ -363,7 +365,12 @@ const SET = {
         run('UPDATE sesi SET pelatih=? WHERE pelatih=?', nama, ex.nama);
         run('UPDATE nilai SET oleh=? WHERE oleh=?', nama, ex.nama);
         run('UPDATE murid SET pelatih_id=? WHERE pelatih_id=?', nama, ex.nama);
-        if (kvGet('pelatihRaport') === ex.nama) kvSet('pelatihRaport', nama);
+        const pUnit = kvGet('pelatihUnit') || {};
+        let changed = false;
+        for (const uId of Object.keys(pUnit)) {
+          if (pUnit[uId] === ex.nama) { pUnit[uId] = nama; changed = true; }
+        }
+        if (changed) kvSet('pelatihUnit', pUnit);
       }
     });
   },
@@ -372,11 +379,16 @@ const SET = {
     need(a, 'pelatih');
     if (key !== 'main' || typeof d !== 'object' || !d) throw bad('Konfigurasi tidak valid');
     if (typeof d.kode === 'string' && d.kode.trim().length >= 3) kvSet('kode', d.kode.trim().slice(0, 64));
-    if (d.pelatihRaport !== undefined) {
-      const pNama = str(d.pelatihRaport, 100);
+    if (d.setPelatihUnit && typeof d.setPelatihUnit === 'object') {
+      const uId = str(d.setPelatihUnit.unit, 64);
+      const pNama = str(d.setPelatihUnit.pelatih, 100);
+      if (!uId || !refs('unit', uId)) throw bad('Unit latihan tidak valid');
       tx(() => {
-        kvSet('pelatihRaport', pNama);
-        run('UPDATE murid SET pelatih_id=?', pNama);
+        const pUnit = kvGet('pelatihUnit') || {};
+        if (pNama) pUnit[uId] = pNama;
+        else delete pUnit[uId];
+        kvSet('pelatihUnit', pUnit);
+        run('UPDATE murid SET pelatih_id=? WHERE unit_id=?', pNama, uId);
       });
     }
     if (d.site && typeof d.site === 'object') {
