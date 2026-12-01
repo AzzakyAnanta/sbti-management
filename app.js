@@ -155,14 +155,14 @@ const muridList = (includeInactive = false, filtered = true) => Object.entries(S
 function resolvePelatihMurid(u, p) {
   const m = S.murid[u];
   if (!m) return '-';
-  const globalPelatih = S.cfg?.main?.pelatihRaport || '';
-  if (globalPelatih) {
-    if (S.staff?.[globalPelatih]?.nama) return S.staff[globalPelatih].nama;
-    return globalPelatih;
-  }
   if (m.pelatihId) {
     if (S.staff?.[m.pelatihId]?.nama) return S.staff[m.pelatihId].nama;
     return m.pelatihId;
+  }
+  const unitPelatih = m.unit ? (S.cfg?.main?.pelatihUnit?.[m.unit] || '') : '';
+  if (unitPelatih) {
+    if (S.staff?.[unitPelatih]?.nama) return S.staff[unitPelatih].nama;
+    return unitPelatih;
   }
   const nilaiMurid = Object.values(S.nilai || {}).find(n => n.uid === u && ym(S.sesi?.[n.sesi]?.tgl) === p && n.oleh)?.oleh;
   const pelatihSesi = Object.values(S.sesi || {}).find(s => ym(s.tgl) === p && (!s.unit || s.unit === m.unit) && s.pelatih)?.pelatih;
@@ -555,7 +555,7 @@ function mForm(id) {
     <select id="fu" style="width:100%;margin-bottom:8px"><option value="">-- Pilih Unit Latihan --</option>${allUnits.map(u => `<option value="${u.id}" ${m.unit === u.id ? 'selected' : ''}>${E(unitLabel(u.id))}</option>`).join('')}</select>
     <label class="m" style="font-size:12px">Pelatih Penanggung Jawab Raport</label>
     <select id="fpel" style="width:100%;margin-bottom:8px">
-      <option value="">-- Mengikuti pengaturan raport pelatih --</option>
+      <option value="">-- Mengikuti pengaturan pelatih unit --</option>
       ${daftarPelatih.map(nm => `<option value="${E(nm)}" ${m.pelatihId === nm ? 'selected' : ''}>${E(nm)}</option>`).join('')}
     </select>
     <label class="m" style="font-size:12px">Tanggal Bergabung</label>
@@ -839,16 +839,24 @@ function exportRekapCSV() {
   toast('File CSV berhasil diunduh');
 }
 
-async function setPelatihRaportGlobal(namaPelatih) {
-  R.pelatih = namaPelatih;
-  S.cfg.main = { ...(S.cfg.main || {}), pelatihRaport: namaPelatih };
+async function setPelatihPerUnit(namaPelatih) {
+  const unitId = F.u;
+  if (!unitId) return toast('Pilih unit latihan pada bar Filter di atas terlebih dahulu');
+  const unitNama = S.unit[unitId]?.nama || 'unit ini';
+  const prevMap = S.cfg?.main?.pelatihUnit || {};
+  const nextMap = { ...prevMap };
+  if (namaPelatih) nextMap[unitId] = namaPelatih;
+  else delete nextMap[unitId];
+  S.cfg.main = { ...(S.cfg.main || {}), pelatihUnit: nextMap };
   Object.keys(S.murid || {}).forEach(id => {
-    S.murid[id] = { ...S.murid[id], pelatihId: namaPelatih };
+    if (S.murid[id]?.unit === unitId) {
+      S.murid[id] = { ...S.murid[id], pelatihId: namaPelatih };
+    }
   });
   render();
-  await save('cfg/main', { ...(S.cfg.main || {}), pelatihRaport: namaPelatih });
+  await save('cfg/main', { setPelatihUnit: { unit: unitId, pelatih: namaPelatih } });
   await load(true);
-  toast(`Nama pelatih semua anggota diubah menjadi: ${namaPelatih || 'Otomatis'}`);
+  toast(`Nama pelatih unit ${unitNama} diubah menjadi: ${namaPelatih || 'Otomatis'}`);
 }
 
 function vRaport() {
@@ -861,7 +869,8 @@ function vRaport() {
     ...Object.values(S.staff || {}).map(x => x.nama).filter(Boolean),
     ...Object.values(S.sesi || {}).map(x => x.pelatih).filter(Boolean)
   ])];
-  const pelatihTersimpan = S.cfg?.main?.pelatihRaport ?? R.pelatih ?? '';
+  const unitDipilih = F.u;
+  const pelatihUnitIni = unitDipilih ? (S.cfg?.main?.pelatihUnit?.[unitDipilih] || '') : '';
 
   return `<h2 class="np">Raport & Kelayakan UKT</h2>${staff ? filterBarHTML('np') : ''}
   <div class="row np"><input type="month" value="${R.p}" onchange="R.p=this.value||R.p;render()">
@@ -875,9 +884,9 @@ function vRaport() {
            <option value="">-- Pilih Nama Anggota --</option>
            ${ms.map(m => `<option value="${m.id}" ${m.id === R.u ? 'selected' : ''}>${E(m.nama)}</option>`).join('')}
          </select>` : ''}
-         <select title="Pilih Pelatih Raport Semua Anggota" onchange="setPelatihRaportGlobal(this.value)">
-           <option value="" ${!pelatihTersimpan ? 'selected' : ''}>-- Pelatih Otomatis --</option>
-           ${daftarPelatih.map(nm => `<option value="${E(nm)}" ${pelatihTersimpan === nm ? 'selected' : ''}>${E(nm)}</option>`).join('')}
+         <select title="${unitDipilih ? 'Ubah Nama Pelatih khusus Unit ' + E(S.unit[unitDipilih]?.nama || '') : 'Pilih Unit pada bar Filter di atas dulu untuk mengganti nama pelatih per unit'}" ${!unitDipilih ? 'disabled' : ''} onchange="setPelatihPerUnit(this.value)">
+           <option value="">${unitDipilih ? `-- Pelatih Unit ${E(S.unit[unitDipilih]?.nama || '')} (Otomatis) --` : '-- Pilih Unit di Filter Dulu --'}</option>
+           ${daftarPelatih.map(nm => `<option value="${E(nm)}" ${pelatihUnitIni === nm ? 'selected' : ''}>${E(nm)}</option>`).join('')}
          </select>
          ${R.mode === 'ukt' ? `
            <select onchange="R.uktBulan=+this.value;render()" title="Rentang Evaluasi">
